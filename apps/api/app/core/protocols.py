@@ -1,0 +1,54 @@
+"""跨模块内部服务契约（Python Protocol）。
+
+避免模块间直接 import 实现——需要对方能力时依赖这些 Protocol 或走 HTTP 契约。
+签名照抄 interface-spec「内部服务契约」。
+"""
+
+from __future__ import annotations
+
+from typing import Protocol, runtime_checkable
+
+from app.core.schemas import Chunk, CompressedContext, ImageAsset, Subgraph
+
+
+@runtime_checkable
+class Retriever(Protocol):
+    """EXT 实现，QA/MAP 消费。"""
+
+    async def search(
+        self, kb_id: str, query: str, k: int, kinds: list[str] | None = None
+    ) -> list[Chunk]: ...
+
+
+@runtime_checkable
+class ContextCompressor(Protocol):
+    """EXT 实现，QA 消费。"""
+
+    async def compress(
+        self, query: str, chunks: list[Chunk], token_budget: int
+    ) -> CompressedContext:
+        """返回压缩后文本；必须透传 anchors 映射。"""
+        ...
+
+
+@runtime_checkable
+class ImageGate(Protocol):
+    """EXT 实现，QA/MAP 消费。"""
+
+    async def ensure_analyzed(self, image_id: str, reason: str) -> ImageAsset:
+        """按需触发 VLM；已识别直接返回缓存结果。"""
+        ...
+
+
+@runtime_checkable
+class GraphReader(Protocol):
+    """MAP 实现，QA 消费。"""
+
+    async def neighborhood(self, node_ids: list[str], hops: int = 1) -> Subgraph: ...
+
+
+@runtime_checkable
+class EventBus(Protocol):
+    """基座实现，全模块消费。"""
+
+    async def emit(self, kb_id: str, event_type: str, payload: dict) -> int: ...
