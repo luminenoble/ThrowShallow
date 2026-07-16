@@ -1,0 +1,11 @@
+**/node_modules
+**/.venv
+**/dist
+**/.vite
+**/__pycache__
+**/*.pyc
+.git
+.ruff_cache
+.pytest_cache
+storage
+data

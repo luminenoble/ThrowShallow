@@ -1,0 +1,70 @@
+stages:
+  - lint
+  - test
+  - contracts
+
+# ---- 后端（uv）与前端（pnpm）复用模板 ----
+
+.python:
+  image: python:3.12-slim
+  before_script:
+    - pip install --no-cache-dir uv
+    - uv sync --frozen
+  cache:
+    key: uv-$CI_COMMIT_REF_SLUG
+    paths:
+      - .venv/
+
+.node:
+  image: node:20
+  before_script:
+    - corepack enable
+    - pnpm install --frozen-lockfile
+  cache:
+    key: pnpm-$CI_COMMIT_REF_SLUG
+    paths:
+      - node_modules/
+      - apps/web/node_modules/
+
+# ---- lint ----
+
+ruff:
+  extends: .python
+  stage: lint
+  script:
+    - uv run ruff check .
+
+web-lint:
+  extends: .node
+  stage: lint
+  script:
+    - pnpm --filter @reviewagent/web lint
+    - pnpm --filter @reviewagent/web typecheck
+
+# ---- test（云 AI 全 Mock；后端跑 sqlite，含 import 守门与契约冒烟）----
+
+pytest:
+  extends: .python
+  stage: test
+  script:
+    - uv run pytest apps/api -q
+
+vitest:
+  extends: .node
+  stage: test
+  script:
+    - pnpm --filter @reviewagent/web test
+
+# ---- contracts：重生成并校验产物零 diff ----
+
+contracts:
+  stage: contracts
+  image: nikolaik/python-nodejs:python3.12-nodejs20
+  before_script:
+    - pip install --no-cache-dir uv
+    - corepack enable
+    - uv sync --frozen
+    - pnpm install --frozen-lockfile
+  script:
+    - pnpm contracts:gen
+    - git diff --exit-code packages/contracts/openapi.json packages/contracts/types.gen.ts
