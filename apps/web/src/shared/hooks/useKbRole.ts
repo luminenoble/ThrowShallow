@@ -1,0 +1,29 @@
+import { useQuery } from '@tanstack/react-query';
+
+import type { Kb } from '@/shared/api/types';
+
+import { useApiClient } from './useApiClient';
+
+const ORDER: Record<string, number> = { viewer: 1, editor: 2, owner: 3 };
+
+export interface KbRole {
+  role: string | null;
+  loading: boolean;
+  can: (min: 'viewer' | 'editor' | 'owner') => boolean;
+}
+
+/** 拉取当前用户在该库的角色，驱动按钮级权限显隐（后端 RBAC 为准）。 */
+export function useKbRole(kbId: string | undefined): KbRole {
+  const client = useApiClient();
+  const query = useQuery({
+    queryKey: ['kb', kbId],
+    enabled: Boolean(kbId),
+    queryFn: () => client.request<Kb>(`/kbs/${kbId}`),
+  });
+  const role = query.data?.role ?? null;
+  return {
+    role,
+    loading: query.isLoading,
+    can: (min) => (role ? ORDER[role] >= ORDER[min] : false),
+  };
+}
