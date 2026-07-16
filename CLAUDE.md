@@ -39,6 +39,7 @@ ReviewAgent：多模态复习资料 → 可溯源思维导图 → 图谱问答 �
 | `docs/format/md-format.md` | Markdown 写作规范（标题禁止手写序号、Typora/GFM 扩展语法） |
 | `docs/format/memory-format.md` | 记忆文件格式规范 |
 | `docs/compress-opt-docs/essay-reference.md` | 压缩与图片选择技术文献参考（LLMLingua 系、VLM 门控、MEG-RAG 等选型依据） |
+| `docs/periodical-summary/<主题>/` | 阶段性工作总结归档（每完成一阶段/里程碑写一份，主题名 kebab-case，如 `scaffold`） |
 
 ## 工程规范（必须遵守）
 
@@ -47,6 +48,7 @@ ReviewAgent：多模态复习资料 → 可溯源思维导图 → 图谱问答 �
 - 契约变更：修改 `interface-spec.md` 必须走 `[contract]` PR + 受影响模块 Owner 评审，禁止私下约定；`packages/contracts/` 由 CI 生成，禁止手改
 - REST：前缀 `/api/v1`，UUIDv4 字符串 ID，ISO8601 UTC，统一错误体 `{error: {code, message, detail}}`，业务端点必须挂 `require_role`
 - 测试：云 AI 调用一律 Mock（respx 拦截 LiteLLM）；跨模块 import 有 CI 守门测试
+- 阶段性总结：每完成一个阶段/里程碑，在 `docs/periodical-summary/<主题>/` 下写一份工作总结（主题名 kebab-case，如 `scaffold`），内容含产物清单、关键决策、验证结果、后续入口；遵循 `docs/format/md-format.md`
 
 ## 常用命令（脚手架完成后生效）
 

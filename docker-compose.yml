@@ -1,0 +1,52 @@
+# 单机 Demo 全栈：web(nginx :80 统一入口) → api(uvicorn) + pg(pgvector)。
+# redis 为占位服务，默认不启（profile with-redis）。
+services:
+  pg:
+    image: pgvector/pgvector:pg16
+    environment:
+      POSTGRES_USER: reviewagent
+      POSTGRES_PASSWORD: reviewagent
+      POSTGRES_DB: reviewagent
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U reviewagent"]
+      interval: 5s
+      timeout: 3s
+      retries: 12
+
+  api:
+    build:
+      context: .
+      dockerfile: apps/api/Dockerfile
+    environment:
+      DATABASE_URL: postgresql+asyncpg://reviewagent:reviewagent@pg:5432/reviewagent
+      JWT_SECRET: change-me-in-production-please-set-32-bytes-min
+      STORAGE_ROOT: /data/storage
+      CORS_ORIGINS: http://localhost
+    depends_on:
+      pg:
+        condition: service_healthy
+    volumes:
+      - storage:/data/storage
+    expose:
+      - "8000"
+
+  web:
+    build:
+      context: .
+      dockerfile: apps/web/Dockerfile
+    depends_on:
+      - api
+    ports:
+      - "80:80"
+
+  redis:
+    image: redis:7-alpine
+    profiles: ["with-redis"]
+    expose:
+      - "6379"
+
+volumes:
+  pgdata: {}
+  storage: {}
