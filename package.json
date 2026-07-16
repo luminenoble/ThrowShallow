@@ -12,7 +12,7 @@
     "lint": "pnpm -r --if-present lint",
     "typecheck": "pnpm -r --if-present typecheck",
     "test": "pnpm -r --if-present test",
-    "contracts:gen": "pnpm --filter @reviewagent/contracts gen"
+    "contracts:gen": "uv run python scripts/export_openapi.py && pnpm --filter @reviewagent/contracts gen"
   },
   "devDependencies": {
     "prettier": "^3.3.3"
