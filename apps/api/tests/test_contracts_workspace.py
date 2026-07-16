@@ -77,3 +77,53 @@ async def test_invite_flow_m0_acceptance(client):
     r = await client.get(f"/kbs/{kb_id}/events?since=0", headers=oh)
     assert r.status_code == 200
     assert any(e["event_type"] == "member.joined" for e in r.json()["events"])
+
+
+async def test_workspace_settings_and_member_management(client):
+    owner = await _register(client, "settings-owner@demo.dev")
+    oh = {"Authorization": f"Bearer {owner['access_token']}"}
+    kb_id = (await client.post("/kbs", json={"name": "旧名称"}, headers=oh)).json()["id"]
+
+    r = await client.patch(
+        f"/kbs/{kb_id}",
+        json={"name": "新名称", "description": "新的知识库描述"},
+        headers=oh,
+    )
+    assert r.status_code == 200
+    assert r.json()["name"] == "新名称"
+    assert r.json()["description"] == "新的知识库描述"
+
+    member = await _register(client, "settings-member@demo.dev")
+    mh = {"Authorization": f"Bearer {member['access_token']}"}
+    r = await client.post(
+        f"/kbs/{kb_id}/members",
+        json={"email": "settings-member@demo.dev", "role": "viewer"},
+        headers=oh,
+    )
+    assert r.status_code == 201
+    member_id = r.json()["user_id"]
+
+    r = await client.patch(f"/kbs/{kb_id}/members/{member_id}", json={"role": "editor"}, headers=oh)
+    assert r.status_code == 200
+    assert r.json()["role"] == "editor"
+
+    r = await client.patch(f"/kbs/{kb_id}/members/{member_id}", json={"role": "viewer"}, headers=mh)
+    assert r.status_code == 403
+
+    r = await client.patch(
+        f"/kbs/{kb_id}/members/{owner['user']['id']}",
+        json={"role": "viewer"},
+        headers=oh,
+    )
+    assert r.status_code == 409
+    assert r.json()["error"]["code"] == "OWNER_IMMUTABLE"
+
+    r = await client.delete(f"/kbs/{kb_id}/members/{member_id}", headers=oh)
+    assert r.status_code == 204
+    r = await client.get(f"/kbs/{kb_id}/members", headers=oh)
+    assert r.json()["total"] == 1
+
+    r = await client.delete(f"/kbs/{kb_id}", headers=oh)
+    assert r.status_code == 204
+    r = await client.get("/kbs", headers=oh)
+    assert r.json()["total"] == 0
