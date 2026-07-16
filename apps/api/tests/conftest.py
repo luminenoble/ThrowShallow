@@ -83,3 +83,13 @@ async def client(db_setup):
     transport = ASGITransport(app=create_app())
     async with AsyncClient(transport=transport, base_url="http://test/api/v1") as ac:
         yield ac
+
+
+@pytest_asyncio.fixture
+async def demo(db_setup):
+    """写入演示用户/知识库/成员，返回固定 id 表（供 stub 端点测试）。"""
+    from app.demo_data import ids, seed_database
+
+    async with async_session_maker() as session:
+        await seed_database(session)
+    return ids
