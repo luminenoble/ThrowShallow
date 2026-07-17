@@ -35,6 +35,7 @@ ReviewAgent：多模态复习资料 → 可溯源思维导图 → 图谱问答 �
 | `docs/develop/module-mindmap.md` | MAP 模块开发文档：AI 建图、图谱 CRUD、画布 |
 | `docs/develop/module-qa.md` | QA 模块开发文档：问答编排、SSE、adopt 流程 |
 | `docs/develop/module-ui.md` | UI 模块开发文档：路由信息架构、三栏主工作区、设计系统 |
+| `docs/develop/ui-development-log.md` | UI 开发与变更记录：功能介绍、修改文件、接口、权限、测试与后续模板 |
 | `docs/format/git-format.md` | Git 提交与分支规范（Conventional Commits 中文变体） |
 | `docs/format/md-format.md` | Markdown 写作规范（标题禁止手写序号、Typora/GFM 扩展语法） |
 | `docs/format/memory-format.md` | 记忆文件格式规范 |
