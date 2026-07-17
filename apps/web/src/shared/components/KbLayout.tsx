@@ -8,8 +8,11 @@ import {
 import { Button, Layout, Menu, Space, Tag, Typography } from 'antd';
 import { Link, Outlet, useLocation, useNavigate, useParams } from 'react-router-dom';
 
+import { ApiError } from '@/shared/api/client';
 import { useAuth, useKbRole } from '@/shared/hooks';
 import { ROLE_COLORS, ROLE_LABELS } from '@/shared/theme';
+
+import { ErrorState, ForbiddenState, LoadingState, NotFoundState } from './States';
 
 const { Header, Content } = Layout;
 
@@ -26,7 +29,18 @@ export function KbLayout() {
   const navigate = useNavigate();
   const user = useAuth((s) => s.user);
   const logout = useAuth((s) => s.logout);
-  const { role } = useKbRole(id);
+  const { role, loading, error, reload } = useKbRole(id);
+
+  if (loading) return <LoadingState tip="正在加载知识库…" />;
+  if (error instanceof ApiError && error.status === 403) {
+    return <ForbiddenState onBack={() => navigate('/kbs')} />;
+  }
+  if (error instanceof ApiError && error.status === 404) {
+    return <NotFoundState onBack={() => navigate('/kbs')} />;
+  }
+  if (error) {
+    return <ErrorState message="知识库加载失败" onRetry={reload} />;
+  }
 
   const active = NAV.find((n) => location.pathname.includes(`/${n.key}`))?.key ?? 'map';
 
