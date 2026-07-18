@@ -16,14 +16,14 @@ UI 的设计目标和职责边界以 `module-ui.md` 为准，跨模块数据结�
 
 UI 模块负责把 EXT、MAP、QA 三个业务模块装配成完整 Web 应用，同时提供全项目共用的界面基础能力。
 
-| 范围 | 主要职责 |
-|---|---|
-| 应用外壳 | 路由、导航、知识库布局、三栏工作区、响应式布局 |
-| 工作区 | 登录注册、知识库列表、知识库设置、成员与邀请管理 |
+| 范围     | 主要职责                                               |
+| -------- | ------------------------------------------------------ |
+| 应用外壳 | 路由、导航、知识库布局、三栏工作区、响应式布局         |
+| 工作区   | 登录注册、知识库列表、知识库设置、成员与邀请管理       |
 | 共享能力 | API Client、登录状态、角色权限、协同事件、统一状态组件 |
-| 设计系统 | Ant Design Token、节点类型色、角色色、任务状态色 |
-| 溯源体验 | `SourceViewer`、节点详情、URL 状态联动 |
-| 后端基座 | `/auth/*`、`/kbs*`、成员与邀请接口、RBAC 防线 |
+| 设计系统 | Ant Design Token、节点类型色、角色色、任务状态色       |
+| 溯源体验 | `SourceViewer`、节点详情、URL 状态联动                 |
+| 后端基座 | `/auth/*`、`/kbs*`、成员与邀请接口、RBAC 防线          |
 
 UI 负责页面装配，但不修改 `MindMapCanvas`、`QaPanel` 和 `DocumentsPanel` 的内部业务逻辑；这些组件分别归属 MAP、QA 和 EXT。
 
@@ -47,31 +47,31 @@ apps/api/app/modules/workspace/
 
 ## 当前功能状态
 
-| 功能 | 状态 | 说明 |
-|---|---|---|
-| 登录与注册 | 已实现 | 支持启动校验、登录注册、表单校验、失效退出和登录后回跳 |
-| 全局异常处理 | 已实现 | 支持 401、403、404、网络异常和 500 服务异常反馈 |
-| 知识库列表与创建 | 已实现 | 支持查看本人知识库、创建后进入工作区 |
-| 知识库设置 | 已实现 | Owner 可修改名称、描述和删除知识库 |
-| 成员管理 | 已实现 | Owner 可修改 Editor/Viewer 角色和移除成员 |
-| 邀请加入 | 已实现 | 支持选择角色、生成链接、复制链接和接受邀请 |
-| RBAC 界面控制 | 已实现 | 非 Owner 只读，管理入口按角色隐藏 |
-| RBAC 后端保护 | 已实现 | 后端校验角色并保护知识库所有者 |
-| 三栏导图工作区 | 基础版本 | 已支持章节、画布、详情/问答装配和 URL 联动 |
-| SourceViewer | 占位版本 | 支持渲染图和 bbox 高亮，PDF 正式渲染待开发 |
-| 节点详情 | 基础版本 | 已展示摘要与来源，内容卡片和图片待开发 |
-| 响应式布局 | 待开发 | 当前以桌面固定布局为主 |
+| 功能             | 状态     | 说明                                                    |
+| ---------------- | -------- | ------------------------------------------------------- |
+| 登录与注册       | 已实现   | 支持启动校验、登录注册、表单校验、失效退出和登录后回跳  |
+| 全局异常处理     | 已实现   | 支持 401、403、404、网络异常和 500 服务异常反馈         |
+| 知识库列表与创建 | 已实现   | 支持查看本人知识库、创建后进入工作区                    |
+| 知识库设置       | 已实现   | Owner 可修改名称、描述和删除知识库                      |
+| 成员管理         | 已实现   | Owner 可修改 Editor/Viewer 角色和移除成员               |
+| 邀请加入         | 已实现   | 支持选择角色、生成链接、复制链接和接受邀请              |
+| RBAC 界面控制    | 已实现   | 非 Owner 只读，管理入口按角色隐藏                       |
+| RBAC 后端保护    | 已实现   | 后端校验角色并保护知识库所有者                          |
+| 三栏导图工作区   | 基础版本 | 已支持章节、画布、详情/问答装配和 URL 联动              |
+| SourceViewer     | 占位版本 | 支持渲染图和 bbox 高亮，PDF 正式渲染待开发              |
+| 节点详情         | 基础版本 | 已展示摘要与来源，内容卡片和图片待开发                  |
+| 响应式布局       | 已实现   | 1280px 及以上为三栏工作区，紧凑屏改为画布优先和双侧抽屉 |
 
 ## 变更记录
 
 ### M0 UI 应用壳与 MSW 联调环境
 
-| 项目 | 内容 |
-|---|---|
-| 日期 | 2026-07-15 |
+| 项目 | 内容                                                  |
+| ---- | ----------------------------------------------------- |
+| 日期 | 2026-07-15                                            |
 | 提交 | `434a9a1 feat(web): 应用壳、shared 层与 MSW 联调环境` |
-| 阶段 | M0 脚手架 |
-| 目标 | 建立可供四个模块并行开发的前端基础和脱后端联调环境 |
+| 阶段 | M0 脚手架                                             |
+| 目标 | 建立可供四个模块并行开发的前端基础和脱后端联调环境    |
 
 #### 功能介绍
 
@@ -86,16 +86,16 @@ apps/api/app/modules/workspace/
 
 #### 主要代码
 
-| 文件或目录 | 作用 |
-|---|---|
-| `apps/web/src/App.tsx` | 注册全局 Provider、公开路由和鉴权路由 |
-| `apps/web/src/shared/components/KbLayout.tsx` | 知识库顶部导航、角色显示和页面出口 |
-| `apps/web/src/routes/MapWorkspace.tsx` | 装配章节栏、导图画布、节点详情、问答和原文查看器 |
-| `apps/web/src/features/workspace/` | 登录、注册、库列表、邀请、设置页面 |
-| `apps/web/src/shared/api/` | HTTP Client、SSE 解析和前端 API 类型 |
-| `apps/web/src/shared/hooks/` | 登录态、API、角色和协同轮询 |
-| `apps/web/src/shared/mocks/` | MSW Worker、fixtures 和接口处理器 |
-| `apps/web/src/shared/theme/` | Ant Design 主题及节点、角色、任务状态语义色 |
+| 文件或目录                                    | 作用                                             |
+| --------------------------------------------- | ------------------------------------------------ |
+| `apps/web/src/App.tsx`                        | 注册全局 Provider、公开路由和鉴权路由            |
+| `apps/web/src/shared/components/KbLayout.tsx` | 知识库顶部导航、角色显示和页面出口               |
+| `apps/web/src/routes/MapWorkspace.tsx`        | 装配章节栏、导图画布、节点详情、问答和原文查看器 |
+| `apps/web/src/features/workspace/`            | 登录、注册、库列表、邀请、设置页面               |
+| `apps/web/src/shared/api/`                    | HTTP Client、SSE 解析和前端 API 类型             |
+| `apps/web/src/shared/hooks/`                  | 登录态、API、角色和协同轮询                      |
+| `apps/web/src/shared/mocks/`                  | MSW Worker、fixtures 和接口处理器                |
+| `apps/web/src/shared/theme/`                  | Ant Design 主题及节点、角色、任务状态语义色      |
 
 #### 验证结果
 
@@ -105,12 +105,12 @@ apps/api/app/modules/workspace/
 
 ### 知识库设置与成员管理
 
-| 项目 | 内容 |
-|---|---|
-| 日期 | 2026-07-16 |
-| 作者 | `03522307 <03522307@gitlab.com>` |
-| 分支 | `feat/ui-shell` |
-| 提交 | `ac1e7fc feat(ui): 完善知识库设置与成员管理` |
+| 项目 | 内容                                                   |
+| ---- | ------------------------------------------------------ |
+| 日期 | 2026-07-16                                             |
+| 作者 | `03522307 <03522307@gitlab.com>`                       |
+| 分支 | `feat/ui-shell`                                        |
+| 提交 | `ac1e7fc feat(ui): 完善知识库设置与成员管理`           |
 | 目标 | 将知识库设置页从只读成员列表扩展为可完整演示的管理页面 |
 
 #### 功能介绍
@@ -144,42 +144,42 @@ apps/api/app/modules/workspace/
 
 #### 修改代码
 
-| 文件 | 修改内容 |
-|---|---|
+| 文件                                               | 修改内容                                                                                         |
+| -------------------------------------------------- | ------------------------------------------------------------------------------------------------ |
 | `apps/web/src/features/workspace/SettingsPage.tsx` | 重构设置页；新增基本信息表单、删除确认、成员角色选择、成员移除、邀请复制、过期时间和只读权限状态 |
-| `apps/web/src/shared/mocks/handlers.ts` | 增加知识库修改/删除、成员角色修改/移除 Mock；补充 Owner 权限和错误响应 |
-| `apps/api/app/modules/workspace/router.py` | 限制可分配角色；禁止修改或移除 Owner；知识库删除转交领域服务 |
-| `apps/api/app/modules/workspace/service.py` | 新增 `delete_knowledge_base`，按外键依赖顺序清理知识库归属数据 |
-| `apps/api/tests/test_contracts_workspace.py` | 增加设置、成员权限、Owner 保护和知识库删除契约测试 |
-| `apps/web/package.json` | 将 `dev:mock` 改为跨平台的 `vite --mode mock` |
-| `apps/web/vite.config.ts` | 在 mock 模式注入 `VITE_USE_MSW=1`，修复 Windows 无法启动 Mock 的问题 |
+| `apps/web/src/shared/mocks/handlers.ts`            | 增加知识库修改/删除、成员角色修改/移除 Mock；补充 Owner 权限和错误响应                           |
+| `apps/api/app/modules/workspace/router.py`         | 限制可分配角色；禁止修改或移除 Owner；知识库删除转交领域服务                                     |
+| `apps/api/app/modules/workspace/service.py`        | 新增 `delete_knowledge_base`，按外键依赖顺序清理知识库归属数据                                   |
+| `apps/api/tests/test_contracts_workspace.py`       | 增加设置、成员权限、Owner 保护和知识库删除契约测试                                               |
+| `apps/web/package.json`                            | 将 `dev:mock` 改为跨平台的 `vite --mode mock`                                                    |
+| `apps/web/vite.config.ts`                          | 在 mock 模式注入 `VITE_USE_MSW=1`，修复 Windows 无法启动 Mock 的问题                             |
 
 #### 权限规则
 
-| 操作 | Owner | Editor | Viewer |
-|---|---|---|---|
-| 查看知识库信息 | 允许 | 允许 | 允许 |
-| 修改名称和描述 | 允许 | 禁止 | 禁止 |
-| 删除知识库 | 允许 | 禁止 | 禁止 |
-| 查看成员 | 允许 | 允许 | 允许 |
-| 修改普通成员角色 | 允许 | 禁止 | 禁止 |
-| 移除普通成员 | 允许 | 禁止 | 禁止 |
-| 生成邀请链接 | 允许 | 禁止 | 禁止 |
-| 修改或移除 Owner | 禁止 | 禁止 | 禁止 |
+| 操作             | Owner | Editor | Viewer |
+| ---------------- | ----- | ------ | ------ |
+| 查看知识库信息   | 允许  | 允许   | 允许   |
+| 修改名称和描述   | 允许  | 禁止   | 禁止   |
+| 删除知识库       | 允许  | 禁止   | 禁止   |
+| 查看成员         | 允许  | 允许   | 允许   |
+| 修改普通成员角色 | 允许  | 禁止   | 禁止   |
+| 移除普通成员     | 允许  | 禁止   | 禁止   |
+| 生成邀请链接     | 允许  | 禁止   | 禁止   |
+| 修改或移除 Owner | 禁止  | 禁止   | 禁止   |
 
 前端权限用于隐藏或禁用操作，后端 `require_role("owner")` 和 `OWNER_IMMUTABLE` 规则是最终安全防线。
 
 #### 使用接口
 
-| 方法 | 接口 | 用途 |
-|---|---|---|
-| `GET` | `/api/v1/kbs/{kb_id}` | 获取知识库信息和当前角色 |
-| `PATCH` | `/api/v1/kbs/{kb_id}` | 修改知识库名称和描述 |
-| `DELETE` | `/api/v1/kbs/{kb_id}` | 删除知识库及归属数据 |
-| `GET` | `/api/v1/kbs/{kb_id}/members` | 获取成员列表 |
-| `PATCH` | `/api/v1/kbs/{kb_id}/members/{user_id}` | 修改普通成员角色 |
-| `DELETE` | `/api/v1/kbs/{kb_id}/members/{user_id}` | 移除普通成员 |
-| `POST` | `/api/v1/kbs/{kb_id}/invites` | 创建邀请链接 |
+| 方法     | 接口                                    | 用途                     |
+| -------- | --------------------------------------- | ------------------------ |
+| `GET`    | `/api/v1/kbs/{kb_id}`                   | 获取知识库信息和当前角色 |
+| `PATCH`  | `/api/v1/kbs/{kb_id}`                   | 修改知识库名称和描述     |
+| `DELETE` | `/api/v1/kbs/{kb_id}`                   | 删除知识库及归属数据     |
+| `GET`    | `/api/v1/kbs/{kb_id}/members`           | 获取成员列表             |
+| `PATCH`  | `/api/v1/kbs/{kb_id}/members/{user_id}` | 修改普通成员角色         |
+| `DELETE` | `/api/v1/kbs/{kb_id}/members/{user_id}` | 移除普通成员             |
+| `POST`   | `/api/v1/kbs/{kb_id}/invites`           | 创建邀请链接             |
 
 #### 删除流程
 
@@ -187,15 +187,15 @@ apps/api/app/modules/workspace/
 
 #### 验证结果
 
-| 检查 | 结果 |
-|---|---|
-| Ruff | 通过 |
-| 后端 pytest | `27 passed` |
-| 前端 ESLint | 通过 |
-| TypeScript 类型检查 | 通过 |
-| 前端 Vitest | `2 passed` |
-| Vite 生产构建 | 通过 |
-| Windows Mock 服务 | `pnpm --filter @reviewagent/web dev:mock` 启动成功 |
+| 检查                | 结果                                               |
+| ------------------- | -------------------------------------------------- |
+| Ruff                | 通过                                               |
+| 后端 pytest         | `27 passed`                                        |
+| 前端 ESLint         | 通过                                               |
+| TypeScript 类型检查 | 通过                                               |
+| 前端 Vitest         | `2 passed`                                         |
+| Vite 生产构建       | 通过                                               |
+| Windows Mock 服务   | `pnpm --filter @reviewagent/web dev:mock` 启动成功 |
 
 生产构建仍有单个 JavaScript Chunk 超过 500 kB 的警告，不影响本次功能，后续可通过路由懒加载和手动分包优化。
 
@@ -210,12 +210,12 @@ apps/api/app/modules/workspace/
 
 ### 认证状态与全局异常处理
 
-| 项目 | 内容 |
-|---|---|
-| 日期 | 2026-07-17 |
-| 作者 | `03522307 <03522307@gitlab.com>` |
-| 分支 | `feat/ui-shell` |
-| 提交 | `feat(ui): 完善认证状态与全局异常处理`（本批提交） |
+| 项目 | 内容                                                                       |
+| ---- | -------------------------------------------------------------------------- |
+| 日期 | 2026-07-17                                                                 |
+| 作者 | `03522307 <03522307@gitlab.com>`                                           |
+| 分支 | `feat/ui-shell`                                                            |
+| 提交 | `9007e7f feat(ui): 完善认证状态与全局异常处理`                             |
 | 目标 | 校验持久化 Token，统一处理登录失效、权限不足、页面不存在、断网和服务端异常 |
 
 #### 功能介绍
@@ -248,20 +248,20 @@ apps/api/app/modules/workspace/
 
 #### 修改代码
 
-| 文件 | 修改内容 |
-|---|---|
-| `apps/web/src/App.tsx` | 使用 `AuthBootstrap` 包裹路由；增加独立 404 路由 |
-| `apps/web/src/shared/components/AuthBootstrap.tsx` | 新增持久化登录态恢复、`/auth/me` 校验、错误重试和加载状态 |
-| `apps/web/src/shared/components/States.tsx` | 增加 `ForbiddenState`、`NotFoundState`，并将重试入口改为标准按钮 |
-| `apps/web/src/shared/components/KbLayout.tsx` | 在布局层处理知识库加载、403、404 和普通错误 |
-| `apps/web/src/shared/components/index.ts` | 导出新增认证与页面状态组件 |
-| `apps/web/src/shared/api/client.ts` | 新增 `ApiNetworkError`、网络捕获、服务端错误回退和非法响应处理 |
-| `apps/web/src/shared/api/client.test.ts` | 增加网络异常、500 错误体和非法响应测试 |
-| `apps/web/src/shared/hooks/useAuth.ts` | 增加 `hydrated`、`verified`、用户刷新和持久化恢复状态 |
-| `apps/web/src/shared/hooks/useAuth.test.ts` | 增加登录、`/auth/me` 用户刷新和退出行为测试 |
-| `apps/web/src/shared/hooks/useApiClient.ts` | 统一显示断网、登录失效和服务端异常通知 |
-| `apps/web/src/shared/hooks/useKbRole.ts` | 向布局暴露权限查询错误和重新加载能力 |
-| `apps/web/src/features/workspace/LoginPage.tsx` | 增加已登录跳转、邮箱、密码、昵称和确认密码校验 |
+| 文件                                               | 修改内容                                                         |
+| -------------------------------------------------- | ---------------------------------------------------------------- |
+| `apps/web/src/App.tsx`                             | 使用 `AuthBootstrap` 包裹路由；增加独立 404 路由                 |
+| `apps/web/src/shared/components/AuthBootstrap.tsx` | 新增持久化登录态恢复、`/auth/me` 校验、错误重试和加载状态        |
+| `apps/web/src/shared/components/States.tsx`        | 增加 `ForbiddenState`、`NotFoundState`，并将重试入口改为标准按钮 |
+| `apps/web/src/shared/components/KbLayout.tsx`      | 在布局层处理知识库加载、403、404 和普通错误                      |
+| `apps/web/src/shared/components/index.ts`          | 导出新增认证与页面状态组件                                       |
+| `apps/web/src/shared/api/client.ts`                | 新增 `ApiNetworkError`、网络捕获、服务端错误回退和非法响应处理   |
+| `apps/web/src/shared/api/client.test.ts`           | 增加网络异常、500 错误体和非法响应测试                           |
+| `apps/web/src/shared/hooks/useAuth.ts`             | 增加 `hydrated`、`verified`、用户刷新和持久化恢复状态            |
+| `apps/web/src/shared/hooks/useAuth.test.ts`        | 增加登录、`/auth/me` 用户刷新和退出行为测试                      |
+| `apps/web/src/shared/hooks/useApiClient.ts`        | 统一显示断网、登录失效和服务端异常通知                           |
+| `apps/web/src/shared/hooks/useKbRole.ts`           | 向布局暴露权限查询错误和重新加载能力                             |
+| `apps/web/src/features/workspace/LoginPage.tsx`    | 增加已登录跳转、邮箱、密码、昵称和确认密码校验                   |
 
 #### 认证状态流转
 
@@ -277,12 +277,12 @@ apps/api/app/modules/workspace/
 
 #### 验证结果
 
-| 检查 | 结果 |
-|---|---|
-| 前端 ESLint | 通过 |
-| TypeScript 类型检查 | 通过 |
-| 前端 Vitest | `2 files, 8 tests passed` |
-| Vite 生产构建 | 通过 |
+| 检查                | 结果                      |
+| ------------------- | ------------------------- |
+| 前端 ESLint         | 通过                      |
+| TypeScript 类型检查 | 通过                      |
+| 前端 Vitest         | `2 files, 8 tests passed` |
+| Vite 生产构建       | 通过                      |
 
 生产构建仍有单个 JavaScript Chunk 超过 500 kB 的既有警告，本次没有新增构建错误。
 
@@ -296,9 +296,82 @@ apps/api/app/modules/workspace/
 - [ ] 断开后端后触发请求，显示统一网络错误通知。
 - [ ] 注册时输入错误邮箱或不同的两次密码，表单禁止提交。
 
+### 响应式应用壳与知识图谱主题
+
+| 项目 | 内容                                                                         |
+| ---- | ---------------------------------------------------------------------------- |
+| 日期 | 2026-07-18                                                                   |
+| 作者 | `03522307 <03522307@gitlab.com>`                                             |
+| 分支 | `feat/ui-shell`                                                              |
+| 提交 | `feat(ui): 完善应用壳与响应式工作区`（本批提交）                             |
+| 目标 | 建立统一的知识学习视觉主题，并让应用导航和导图工作区适配桌面、平板与手机宽度 |
+
+#### 主题设计
+
+- 视觉定位为“学术知识图谱工作台”：深海军蓝页头提供稳定、专注的知识空间感，浅灰蓝画布承载导图探索。
+- 靛蓝用于章节和主要操作，青绿色用于例题、引用与成功状态，琥珀色用于考点和警告，紫色用于 AI 问答。
+- 画布增加低对比度点阵背景，帮助用户感知二维工作空间，同时避免干扰导图节点内容。
+- 统一圆角、边框、阴影、文本层级和 Ant Design 主题 Token，页面组件沿用同一套视觉语言。
+
+#### 功能介绍
+
+应用页头：
+
+- 增加品牌标识、当前知识库名称、知识库状态点、角色标签和用户头像菜单。
+- 用户菜单集中显示当前账号，并提供退出登录入口。
+- 960px 及以上显示横向主导航；小于 960px 时使用菜单按钮和侧边抽屉承载导航。
+- 720px 和 480px 以下逐步隐藏品牌文字、用户名、角色标签和状态点，为触控操作保留可用空间。
+
+导图工作区：
+
+- 1280px 及以上使用 240px 章节栏、弹性导图画布和 380px 上下文栏的稳定三栏布局。
+- 小于 1280px 时保持导图画布全宽显示，通过悬浮按钮打开章节抽屉和详情/问答抽屉。
+- 点击紧凑屏导图节点时自动打开上下文抽屉，减少查看节点详情所需步骤。
+- 章节列表增加编号、数量和当前章节高亮；节点详情增加类型、摘要、来源数量与来源按钮的清晰层级。
+- 节点、面板和原文查看器继续使用 `node`、`panel`、`viewer` 查询参数联动，刷新或分享链接时状态保持一致。
+- 本次仅在 UI 装配层调整布局，没有修改 `MindMapCanvas`、`QaPanel` 和 `DocumentsPanel` 的内部业务逻辑。
+
+#### 修改代码
+
+| 文件                                          | 修改内容                                                                    |
+| --------------------------------------------- | --------------------------------------------------------------------------- |
+| `apps/web/src/shared/components/KbLayout.tsx` | 重构响应式应用页头；增加品牌、知识库信息、桌面/移动导航、角色标签和用户菜单 |
+| `apps/web/src/routes/MapWorkspace.tsx`        | 实现桌面三栏和紧凑屏双抽屉工作区；完善章节与节点详情的 UI 装配              |
+| `apps/web/src/shared/hooks/useMediaQuery.ts`  | 新增媒体查询 Hook，在运行时响应断点变化                                     |
+| `apps/web/src/shared/hooks/useKbRole.ts`      | 向应用壳暴露当前知识库信息，用于显示知识库名称                              |
+| `apps/web/src/shared/theme/index.ts`          | 更新品牌色、背景色、圆角、阴影及 Layout、Menu、Card、Segmented 组件 Token   |
+| `apps/web/src/shared/theme/semantic.ts`       | 统一章节、概念、例题、考点、问答、角色和任务状态的语义色                    |
+| `apps/web/src/index.css`                      | 增加应用壳、导航、工作区、画布、章节、上下文面板和多级断点样式              |
+| `docs/develop/ui-development-log.md`          | 记录本批 UI 功能、设计规范、验证结果和手动验收项                            |
+
+#### 使用接口
+
+本次没有新增或修改后端接口。应用壳继续通过 `GET /api/v1/kbs/{kb_id}` 获取知识库名称与当前用户角色，工作区继续使用现有导图和问答接口。
+
+#### 验证结果
+
+| 检查                | 结果                      |
+| ------------------- | ------------------------- |
+| Prettier            | 通过                      |
+| 前端 ESLint         | 通过                      |
+| TypeScript 类型检查 | 通过                      |
+| 前端 Vitest         | `2 files, 8 tests passed` |
+| Vite 生产构建       | 通过                      |
+
+生产构建仍有单个 JavaScript Chunk 超过 500 kB 的既有警告，本次没有新增构建错误。
+
+#### 手动验收清单
+
+- [ ] 1440px 宽度下页头主导航、240px 章节栏、导图画布和 380px 上下文栏同时显示。
+- [ ] 1024px 宽度下导图画布全宽显示，章节和详情/问答可从两侧抽屉打开。
+- [ ] 小于 960px 时横向主导航收起，移动导航抽屉可以正常切换资料、导图、问答和设置页。
+- [ ] 小于 720px 时品牌文字、角色标签和用户名隐藏，页头不产生横向滚动。
+- [ ] 紧凑屏点击导图节点后上下文抽屉自动打开，并可在节点详情和问答间切换。
+- [ ] 刷新带有 `node`、`panel`、`viewer` 参数的链接，工作区状态保持一致。
+- [ ] 用户菜单显示当前账号，退出登录后返回登录页。
+
 ## 待开发功能
 
-- 完成应用壳和三栏工作区的响应式布局。
 - 使用 pdf.js 完成 `SourceViewer` PDF 渲染、翻页、缩放和精确高亮。
 - 完善节点详情的可读内容卡片、图片、VLM 解读和 QA 回链。
 - 将手写 API 类型逐步切换为 `packages/contracts` 生成类型。
@@ -312,13 +385,13 @@ apps/api/app/modules/workspace/
 ```markdown
 ### <功能或阶段名称>
 
-| 项目 | 内容 |
-|---|---|
-| 日期 | YYYY-MM-DD |
-| 作者 | `姓名 <邮箱>` |
-| 分支 | `<branch>` |
+| 项目 | 内容                      |
+| ---- | ------------------------- |
+| 日期 | YYYY-MM-DD                |
+| 作者 | `姓名 <邮箱>`             |
+| 分支 | `<branch>`                |
 | 提交 | `<hash> <commit message>` |
-| 目标 | <解决的问题> |
+| 目标 | <解决的问题>              |
 
 #### 功能介绍
 
@@ -327,23 +400,23 @@ apps/api/app/modules/workspace/
 
 #### 修改代码
 
-| 文件 | 修改内容 |
-|---|---|
+| 文件     | 修改内容               |
+| -------- | ---------------------- |
 | `<path>` | <新增或修改的关键逻辑> |
 
 #### 使用接口
 
-| 方法 | 接口 | 用途 |
-|---|---|---|
+| 方法  | 接口          | 用途   |
+| ----- | ------------- | ------ |
 | `GET` | `/api/v1/...` | <用途> |
 
 #### 验证结果
 
-| 检查 | 结果 |
-|---|---|
-| 类型检查 | 通过/失败 |
-| 测试 | <数量与结果> |
-| 构建 | 通过/失败 |
+| 检查     | 结果         |
+| -------- | ------------ |
+| 类型检查 | 通过/失败    |
+| 测试     | <数量与结果> |
+| 构建     | 通过/失败    |
 
 #### 后续事项
 

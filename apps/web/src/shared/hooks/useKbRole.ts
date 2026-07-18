@@ -7,6 +7,7 @@ import { useApiClient } from './useApiClient';
 const ORDER: Record<string, number> = { viewer: 1, editor: 2, owner: 3 };
 
 export interface KbRole {
+  kb: Kb | null;
   role: string | null;
   loading: boolean;
   error: unknown;
@@ -24,6 +25,7 @@ export function useKbRole(kbId: string | undefined): KbRole {
   });
   const role = query.data?.role ?? null;
   return {
+    kb: query.data ?? null,
     role,
     loading: query.isLoading,
     error: query.error,
