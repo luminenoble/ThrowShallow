@@ -17,9 +17,9 @@ const users = new Map<string, UserRec>();
 const kbs = new Map<string, any>();
 kbs.set(fixtures.kb.kb.id, { ...fixtures.kb.kb });
 
-const members: { kb_id: string; user_id: string; role: string }[] = (fixtures.kb.members as any[]).map(
-  (m) => ({ ...m }),
-);
+const members: { kb_id: string; user_id: string; role: string }[] = (
+  fixtures.kb.members as any[]
+).map((m) => ({ ...m }));
 
 let seq = 1;
 const uid = () => `gen-${Date.now()}-${seq++}`;
@@ -51,13 +51,17 @@ export const handlers = [
       password: body.password,
     };
     users.set(rec.email, rec);
-    return HttpResponse.json({ access_token: token(rec.id), token_type: 'bearer', user: userOut(rec) }, { status: 201 });
+    return HttpResponse.json(
+      { access_token: token(rec.id), token_type: 'bearer', user: userOut(rec) },
+      { status: 201 },
+    );
   }),
 
   http.post(`${BASE}/auth/login`, async ({ request }) => {
     const body = (await request.json()) as any;
     const u = users.get(body.email);
-    if (!u || u.password !== body.password) return err(401, 'AUTH_BAD_CREDENTIALS', '邮箱或密码错误');
+    if (!u || u.password !== body.password)
+      return err(401, 'AUTH_BAD_CREDENTIALS', '邮箱或密码错误');
     return HttpResponse.json({ access_token: token(u.id), token_type: 'bearer', user: userOut(u) });
   }),
 
@@ -79,7 +83,12 @@ export const handlers = [
     const u = userFromAuth(request);
     if (!u) return err(401, 'AUTH_REQUIRED', '未登录');
     const body = (await request.json()) as any;
-    const kb = { id: uid(), name: body.name, description: body.description ?? null, owner_id: u.id };
+    const kb = {
+      id: uid(),
+      name: body.name,
+      description: body.description ?? null,
+      owner_id: u.id,
+    };
     kbs.set(kb.id, kb);
     members.push({ kb_id: kb.id, user_id: u.id, role: 'owner' });
     return HttpResponse.json({ ...kb, role: 'owner' }, { status: 201 });
@@ -95,6 +104,30 @@ export const handlers = [
     return HttpResponse.json({ ...kb, role });
   }),
 
+  http.patch(`${BASE}/kbs/:id`, async ({ request, params }) => {
+    const u = userFromAuth(request);
+    const kbId = params.id as string;
+    if (!u || roleOf(kbId, u.id) !== 'owner') return err(403, 'ROLE_REQUIRED', '需要 Owner');
+    const kb = kbs.get(kbId);
+    if (!kb) return err(404, 'KB_NOT_FOUND', '知识库不存在');
+    const body = (await request.json()) as any;
+    const updated = { ...kb, name: body.name, description: body.description ?? null };
+    kbs.set(kbId, updated);
+    return HttpResponse.json({ ...updated, role: 'owner' });
+  }),
+
+  http.delete(`${BASE}/kbs/:id`, ({ request, params }) => {
+    const u = userFromAuth(request);
+    const kbId = params.id as string;
+    if (!u || roleOf(kbId, u.id) !== 'owner') return err(403, 'ROLE_REQUIRED', '需要 Owner');
+    if (!kbs.has(kbId)) return err(404, 'KB_NOT_FOUND', '知识库不存在');
+    kbs.delete(kbId);
+    for (let index = members.length - 1; index >= 0; index -= 1) {
+      if (members[index].kb_id === kbId) members.splice(index, 1);
+    }
+    return new HttpResponse(null, { status: 204 });
+  }),
+
   http.get(`${BASE}/kbs/:id/members`, ({ request, params }) => {
     const u = userFromAuth(request);
     if (!u || !roleOf(params.id as string, u.id)) return err(403, 'KB_FORBIDDEN', '无权访问');
@@ -102,14 +135,56 @@ export const handlers = [
       .filter((m) => m.kb_id === params.id)
       .map((m) => {
         const mu = [...users.values()].find((x) => x.id === m.user_id);
-        return { user_id: m.user_id, email: mu?.email ?? '', display_name: mu?.display_name ?? '', role: m.role };
+        return {
+          user_id: m.user_id,
+          email: mu?.email ?? '',
+          display_name: mu?.display_name ?? '',
+          role: m.role,
+        };
       });
     return HttpResponse.json(page(items));
   }),
 
+  http.patch(`${BASE}/kbs/:id/members/:userId`, async ({ request, params }) => {
+    const u = userFromAuth(request);
+    const kbId = params.id as string;
+    if (!u || roleOf(kbId, u.id) !== 'owner') return err(403, 'ROLE_REQUIRED', '需要 Owner');
+    const member = members.find(
+      (item) => item.kb_id === kbId && item.user_id === (params.userId as string),
+    );
+    if (!member) return err(404, 'MEMBER_NOT_FOUND', '成员不存在');
+    if (member.role === 'owner') return err(409, 'OWNER_IMMUTABLE', '知识库所有者的角色不可修改');
+    const body = (await request.json()) as any;
+    if (!['viewer', 'editor'].includes(body.role)) return err(400, 'VALIDATION_ROLE', '非法角色');
+    member.role = body.role;
+    const mu = [...users.values()].find((item) => item.id === member.user_id);
+    return HttpResponse.json({
+      user_id: member.user_id,
+      email: mu?.email ?? '',
+      display_name: mu?.display_name ?? '',
+      role: member.role,
+    });
+  }),
+
+  http.delete(`${BASE}/kbs/:id/members/:userId`, ({ request, params }) => {
+    const u = userFromAuth(request);
+    const kbId = params.id as string;
+    if (!u || roleOf(kbId, u.id) !== 'owner') return err(403, 'ROLE_REQUIRED', '需要 Owner');
+    const index = members.findIndex(
+      (item) => item.kb_id === kbId && item.user_id === (params.userId as string),
+    );
+    if (index < 0) return err(404, 'MEMBER_NOT_FOUND', '成员不存在');
+    if (members[index].role === 'owner') {
+      return err(409, 'OWNER_IMMUTABLE', '知识库所有者不可被移除');
+    }
+    members.splice(index, 1);
+    return new HttpResponse(null, { status: 204 });
+  }),
+
   http.post(`${BASE}/kbs/:id/invites`, async ({ request, params }) => {
     const u = userFromAuth(request);
-    if (!u || roleOf(params.id as string, u.id) !== 'owner') return err(403, 'ROLE_REQUIRED', '需要 Owner');
+    if (!u || roleOf(params.id as string, u.id) !== 'owner')
+      return err(403, 'ROLE_REQUIRED', '需要 Owner');
     const body = (await request.json()) as any;
     const tok = `invite.${params.id}.${body.role ?? 'viewer'}`;
     return HttpResponse.json(

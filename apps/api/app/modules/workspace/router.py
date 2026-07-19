@@ -21,6 +21,7 @@ from app.core.security import (
     verify_password,
 )
 from app.models import Invite, KbMember, KnowledgeBase, User
+from app.modules.workspace.service import delete_knowledge_base
 
 router = APIRouter(tags=["workspace"])
 
@@ -97,7 +98,7 @@ class InviteAcceptIn(BaseModel):
     token: str
 
 
-_ROLES = {"viewer", "editor", "owner"}
+_ASSIGNABLE_ROLES = {"viewer", "editor"}
 
 
 def _user_out(user: User) -> UserOut:
@@ -115,9 +116,7 @@ def _kb_out(kb: KnowledgeBase, role: str | None = None) -> KbOut:
 
 
 def _member_out(user: User, role: str) -> MemberOut:
-    return MemberOut(
-        user_id=user.id, email=user.email, display_name=user.display_name, role=role
-    )
+    return MemberOut(user_id=user.id, email=user.email, display_name=user.display_name, role=role)
 
 
 # ---- 认证 ----
@@ -219,8 +218,7 @@ async def delete_kb(
 ) -> None:
     kb = await session.get(KnowledgeBase, kb_id)
     if kb is not None:
-        await session.delete(kb)
-        await session.commit()
+        await delete_knowledge_base(session, kb_id)
 
 
 # ---- 成员 ----
@@ -250,7 +248,7 @@ async def add_member(
     ctx: RoleContext = Depends(require_role("owner")),
     session: AsyncSession = Depends(get_session),
 ) -> MemberOut:
-    if body.role not in _ROLES:
+    if body.role not in _ASSIGNABLE_ROLES:
         raise ValidationFailed("非法角色", code="VALIDATION_ROLE")
     user = await _scalar(session, select(User).where(User.email == body.email))
     if user is None:
@@ -275,7 +273,7 @@ async def update_member_role(
     ctx: RoleContext = Depends(require_role("owner")),
     session: AsyncSession = Depends(get_session),
 ) -> MemberOut:
-    if body.role not in _ROLES:
+    if body.role not in _ASSIGNABLE_ROLES:
         raise ValidationFailed("非法角色", code="VALIDATION_ROLE")
     member = (
         await session.execute(
@@ -284,6 +282,8 @@ async def update_member_role(
     ).scalar_one_or_none()
     if member is None:
         raise NotFoundError("成员不存在", code="MEMBER_NOT_FOUND")
+    if member.role == "owner":
+        raise ConflictError("知识库所有者的角色不可修改", code="OWNER_IMMUTABLE")
     member.role = body.role
     await session.commit()
     user = await session.get(User, user_id)
@@ -303,6 +303,8 @@ async def remove_member(
         )
     ).scalar_one_or_none()
     if member is not None:
+        if member.role == "owner":
+            raise ConflictError("知识库所有者不可被移除", code="OWNER_IMMUTABLE")
         await session.delete(member)
         await session.commit()
 
@@ -317,7 +319,7 @@ async def create_invite(
     ctx: RoleContext = Depends(require_role("owner")),
     session: AsyncSession = Depends(get_session),
 ) -> InviteOut:
-    if body.role not in _ROLES:
+    if body.role not in _ASSIGNABLE_ROLES:
         raise ValidationFailed("非法角色", code="VALIDATION_ROLE")
     token = create_invite_token(kb_id, body.role)
     payload = decode_invite_token(token)

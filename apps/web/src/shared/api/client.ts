@@ -8,10 +8,22 @@ export class ApiError extends Error {
   detail: unknown;
 
   constructor(status: number, body: ApiErrorBody | undefined) {
-    super(body?.error?.message ?? '请求失败');
+    super(body?.error?.message ?? (status >= 500 ? '服务暂时不可用，请稍后重试' : '请求失败'));
+    this.name = 'ApiError';
     this.status = status;
     this.code = body?.error?.code ?? 'UNKNOWN';
     this.detail = body?.error?.detail;
+  }
+}
+
+export class ApiNetworkError extends Error {
+  code = 'NETWORK_ERROR';
+  readonly cause: unknown;
+
+  constructor(cause: unknown) {
+    super('无法连接服务器，请检查网络后重试');
+    this.name = 'ApiNetworkError';
+    this.cause = cause;
   }
 }
 
@@ -32,10 +44,22 @@ export async function apiFetch<T>(path: string, opts: RequestOptions = {}): Prom
   }
   if (token) h.set('Authorization', `Bearer ${token}`);
 
-  const res = await fetch(`${API_BASE}${path}`, { ...rest, headers: h, body: payload });
+  let res: Response;
+  try {
+    res = await fetch(`${API_BASE}${path}`, { ...rest, headers: h, body: payload });
+  } catch (error) {
+    throw new ApiNetworkError(error);
+  }
   if (res.status === 204) return undefined as T;
   const text = await res.text();
-  const data = text ? JSON.parse(text) : undefined;
+  let data: unknown;
+  try {
+    data = text ? JSON.parse(text) : undefined;
+  } catch {
+    throw new ApiError(res.status, {
+      error: { code: 'INVALID_RESPONSE', message: '服务器返回了无法解析的数据' },
+    });
+  }
   if (!res.ok) throw new ApiError(res.status, data as ApiErrorBody);
   return data as T;
 }

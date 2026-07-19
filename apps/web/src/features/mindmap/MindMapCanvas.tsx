@@ -1,10 +1,33 @@
 import { useQuery } from '@tanstack/react-query';
-import { Card, Space, Tag } from 'antd';
+import {
+  Background,
+  BackgroundVariant,
+  Controls,
+  ReactFlow,
+  type NodeMouseHandler,
+  type NodeTypes,
+  type ReactFlowInstance,
+} from '@xyflow/react';
+import { theme } from 'antd';
+import { useCallback, useEffect, useMemo, useState } from 'react';
+
+import '@xyflow/react/dist/style.css';
 
 import type { MapGraph, MapNode, SourceAnchor } from '@/shared/api/types';
 import { EmptyState, LoadingState } from '@/shared/components';
 import { useApiClient } from '@/shared/hooks';
-import { NODE_TYPE_COLORS, NODE_TYPE_LABELS } from '@/shared/theme';
+
+import { toFlowEdges, toFlowNodes, type MindMapFlowEdge, type MindMapFlowNode } from './adapters';
+import { layoutMindMap } from './layout';
+import { MindMapNode } from './nodes/MindMapNode';
+
+const nodeTypes = { mindMap: MindMapNode } satisfies NodeTypes;
+
+interface LayoutState {
+  graphKey: string;
+  nodes: MindMapFlowNode[];
+  ready: boolean;
+}
 
 export interface MindMapCanvasProps {
   kbId: string;
@@ -13,65 +36,129 @@ export interface MindMapCanvasProps {
   focusNodeId?: string;
 }
 
-/**
- * MAP 画布（M0 占位：静态渲染 fixtures 30 节点，按 node_type 分列）。
- * 正式版由 MAP owner 用 @xyflow/react + elkjs 交付，props 契约保持不变。
- */
-export function MindMapCanvas({ kbId, onNodeSelect, onSourceJump, focusNodeId }: MindMapCanvasProps) {
+/** MAP 画布：加载图数据并通过 React Flow 渲染节点、关系和基础交互。 */
+export function MindMapCanvas({
+  kbId,
+  onNodeSelect,
+  onSourceJump,
+  focusNodeId,
+}: MindMapCanvasProps) {
   const client = useApiClient();
+  const { token } = theme.useToken();
+  const [flowInstance, setFlowInstance] = useState<ReactFlowInstance<
+    MindMapFlowNode,
+    MindMapFlowEdge
+  > | null>(null);
+  const [layoutState, setLayoutState] = useState<LayoutState>({
+    graphKey: '',
+    nodes: [],
+    ready: false,
+  });
   const { data, isLoading } = useQuery({
     queryKey: ['map', kbId],
     queryFn: () => client.request<MapGraph>(`/kbs/${kbId}/map`),
   });
 
+  const jumpSource = useCallback(
+    async (node: MapNode) => {
+      const res = await client.request<{ anchors: SourceAnchor[] }>(
+        `/map/nodes/${node.id}/sources`,
+      );
+      if (res.anchors[0]) onSourceJump?.(res.anchors[0]);
+    },
+    [client, onSourceJump],
+  );
+
+  const layoutInputNodes = useMemo(() => toFlowNodes(data?.nodes ?? []), [data?.nodes]);
+  const flowEdges = useMemo(() => toFlowEdges(data?.edges ?? []), [data?.edges]);
+  const graphKey = useMemo(
+    () =>
+      `${layoutInputNodes.map((node) => node.id).join('|')}::${flowEdges
+        .map((edge) => `${edge.source}>${edge.target}`)
+        .join('|')}`,
+    [flowEdges, layoutInputNodes],
+  );
+  const positionedNodes = layoutState.graphKey === graphKey ? layoutState.nodes : layoutInputNodes;
+  const flowNodes = useMemo(
+    () =>
+      positionedNodes.map((node) => ({
+        ...node,
+        data: {
+          ...node.data,
+          focused: node.id === focusNodeId,
+          onSourceJump: (mapNode: MapNode) => void jumpSource(mapNode),
+        },
+      })),
+    [focusNodeId, jumpSource, positionedNodes],
+  );
+  const layoutReady = layoutState.graphKey === graphKey && layoutState.ready;
+
+  const handleNodeClick: NodeMouseHandler<MindMapFlowNode> = useCallback(
+    (_event, node) => onNodeSelect?.(node.data.mapNode),
+    [onNodeSelect],
+  );
+
+  useEffect(() => {
+    let cancelled = false;
+    setLayoutState({ graphKey, nodes: layoutInputNodes, ready: layoutInputNodes.length === 0 });
+
+    if (layoutInputNodes.length === 0) return () => undefined;
+
+    void layoutMindMap(layoutInputNodes, flowEdges)
+      .then((nodes) => {
+        if (!cancelled) setLayoutState({ graphKey, nodes, ready: true });
+      })
+      .catch(() => {
+        if (!cancelled) setLayoutState({ graphKey, nodes: layoutInputNodes, ready: true });
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [flowEdges, graphKey, layoutInputNodes]);
+
+  useEffect(() => {
+    if (!flowInstance || !layoutReady || focusNodeId || flowNodes.length === 0) return;
+
+    const frame = requestAnimationFrame(() => {
+      void flowInstance.fitView({ padding: 0.15, maxZoom: 1, duration: 300 });
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [flowInstance, flowNodes.length, focusNodeId, layoutReady]);
+
+  useEffect(() => {
+    if (!flowInstance || !focusNodeId || !flowNodes.some((node) => node.id === focusNodeId)) return;
+
+    void flowInstance.fitView({
+      nodes: [{ id: focusNodeId }],
+      duration: 400,
+      padding: 0.8,
+      maxZoom: 1.2,
+    });
+  }, [flowInstance, flowNodes, focusNodeId]);
+
   if (isLoading) return <LoadingState tip="加载导图…" />;
-  if (!data || data.nodes.length === 0) return <EmptyState description="该库还没有导图，去资料页上传后重建" />;
-
-  const jumpSource = async (node: MapNode) => {
-    const res = await client.request<{ anchors: SourceAnchor[] }>(`/map/nodes/${node.id}/sources`);
-    if (res.anchors[0]) onSourceJump?.(res.anchors[0]);
-  };
-
-  const byType = data.nodes.reduce<Record<string, MapNode[]>>((acc, n) => {
-    (acc[n.node_type] ??= []).push(n);
-    return acc;
-  }, {});
+  if (!data || data.nodes.length === 0)
+    return <EmptyState description="该库还没有导图，去资料页上传后重建" />;
 
   return (
-    <div style={{ display: 'flex', gap: 12, overflowX: 'auto', padding: 16, height: '100%' }}>
-      {Object.entries(byType).map(([type, nodes]) => (
-        <div key={type} style={{ minWidth: 220 }}>
-          <Tag color={NODE_TYPE_COLORS[type]} style={{ marginBottom: 8 }}>
-            {NODE_TYPE_LABELS[type] ?? type} · {nodes.length}
-          </Tag>
-          <Space direction="vertical" style={{ width: '100%' }}>
-            {nodes.map((node) => (
-              <Card
-                key={node.id}
-                size="small"
-                hoverable
-                onClick={() => onNodeSelect?.(node)}
-                style={{
-                  borderLeft: `4px solid ${NODE_TYPE_COLORS[node.node_type]}`,
-                  outline: node.id === focusNodeId ? '2px solid #1677ff' : 'none',
-                }}
-              >
-                <div style={{ fontWeight: 500 }}>{node.title}</div>
-                {node.chunk_refs.length > 0 && (
-                  <a
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      void jumpSource(node);
-                    }}
-                  >
-                    ↧ 溯源（{node.chunk_refs.length}）
-                  </a>
-                )}
-              </Card>
-            ))}
-          </Space>
-        </div>
-      ))}
+    <div style={{ width: '100%', height: '100%', background: token.colorBgLayout }}>
+      <ReactFlow<MindMapFlowNode, MindMapFlowEdge>
+        nodes={flowNodes}
+        edges={flowEdges}
+        nodeTypes={nodeTypes}
+        onInit={setFlowInstance}
+        onNodeClick={handleNodeClick}
+        fitView
+        fitViewOptions={{ padding: 0.15, maxZoom: 1 }}
+        minZoom={0.1}
+        maxZoom={2}
+        nodesConnectable={false}
+        onlyRenderVisibleElements
+      >
+        <Background variant={BackgroundVariant.Dots} gap={20} size={1} />
+        <Controls showInteractive={false} />
+      </ReactFlow>
     </div>
   );
 }
