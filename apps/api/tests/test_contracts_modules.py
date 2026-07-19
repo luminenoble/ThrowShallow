@@ -34,12 +34,19 @@ async def test_extraction_stubs(client, demo):
     assert r.status_code == 200 and r.json()["vlm_status"] == "done"
 
 
-async def test_extraction_upload_202_and_task(client, demo):
+async def test_extraction_upload_202_and_task(client, demo, ai_mock):
+    import pymupdf
+
+    pdf = pymupdf.open()
+    pdf.new_page().insert_text(
+        (60, 80), "笔记正文：进程调度与上下文切换。", fontsize=12, fontname="china-s"
+    )
+
     kb = demo["KB"]
     oh = auth_header(demo["OWNER"])
     r = await client.post(
         f"/kbs/{kb}/documents",
-        files={"file": ("note.pdf", b"%PDF-1.4 fake", "application/pdf")},
+        files={"file": ("note.pdf", pdf.tobytes(), "application/pdf")},
         headers=oh,
     )
     assert r.status_code == 202

@@ -14,14 +14,21 @@ _TMP_DB = pathlib.Path(tempfile.gettempdir()) / "reviewagent_pytest.db"
 os.environ.setdefault("DATABASE_URL", f"sqlite+aiosqlite:///{_TMP_DB}")
 os.environ.setdefault("JWT_SECRET", "test-secret-key-that-is-long-enough-32b")
 os.environ.setdefault("STORAGE_ROOT", str(pathlib.Path(tempfile.gettempdir()) / "rat-storage"))
+# 云 AI 一律走本地假网关地址，由 respx 拦截（ai_mock fixture）；测试不出网。
+# litellm 新版默认 aiohttp 传输，respx 只能拦 httpx——必须禁用 aiohttp
+os.environ.setdefault("DISABLE_AIOHTTP_TRANSPORT", "True")
+os.environ.setdefault("LITELLM_API_BASE", "http://litellm.test/v1")
+os.environ.setdefault("LITELLM_API_KEY", "test-key")
 
 import pytest_asyncio  # noqa: E402
+import respx  # noqa: E402
 from httpx import ASGITransport, AsyncClient  # noqa: E402
 
 import app.models  # noqa: E402,F401 —— 触发全部模型注册进 Base.metadata
 from app.core.db import Base, async_session_maker, engine  # noqa: E402
 from app.core.security import hash_password  # noqa: E402
 from app.models import KbMember, KnowledgeBase, User  # noqa: E402
+from tests._ai_mocks import chat_side_effect, embeddings_side_effect  # noqa: E402
 
 
 @pytest_asyncio.fixture
@@ -83,6 +90,19 @@ async def client(db_setup):
     transport = ASGITransport(app=create_app())
     async with AsyncClient(transport=transport, base_url="http://test/api/v1") as ac:
         yield ac
+
+
+@pytest_asyncio.fixture
+async def ai_mock():
+    """respx 拦截 LiteLLM：chat/embeddings 按通道特征词返回 canned 响应。"""
+    with respx.mock(assert_all_called=False) as mock:
+        mock.post(url__regex=r"http://litellm\.test/.*/chat/completions").mock(
+            side_effect=chat_side_effect
+        )
+        mock.post(url__regex=r"http://litellm\.test/.*/embeddings").mock(
+            side_effect=embeddings_side_effect
+        )
+        yield mock
 
 
 @pytest_asyncio.fixture
