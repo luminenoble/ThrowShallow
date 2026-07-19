@@ -1,10 +1,16 @@
-import { FileSearchOutlined, PictureOutlined } from '@ant-design/icons';
+import { ApartmentOutlined, FileSearchOutlined, PictureOutlined } from '@ant-design/icons';
 import { Handle, Position, type NodeProps } from '@xyflow/react';
 import { Button, Space, Tag, Typography, theme } from 'antd';
 
-import { NODE_TYPE_COLORS, NODE_TYPE_LABELS } from '@/shared/theme';
+import { NODE_TYPE_COLORS, NODE_TYPE_LABELS, NODE_TYPE_SURFACES } from '@/shared/theme';
 
-import { MINDMAP_NODE_HEIGHT, MINDMAP_NODE_WIDTH, type MindMapFlowNode } from '../adapters';
+import {
+  MINDMAP_NODE_HEIGHT,
+  MINDMAP_NODE_WIDTH,
+  MINDMAP_OVERVIEW_NODE_HEIGHT,
+  MINDMAP_OVERVIEW_NODE_WIDTH,
+  type MindMapFlowNode,
+} from '../adapters';
 
 const { Paragraph, Text } = Typography;
 
@@ -18,19 +24,107 @@ export function MindMapNode({ data, selected }: NodeProps<MindMapFlowNode>) {
   const { mapNode, focused, onSourceJump } = data;
   const typeColor = NODE_TYPE_COLORS[mapNode.node_type] ?? token.colorPrimary;
   const highlighted = selected || focused;
+  const isChapter = mapNode.node_type === 'chapter';
+  const isOverview = mapNode.meta.virtual_root === true;
+  const branchDirection = data.branchDirection ?? 'RIGHT';
+  const targetPosition = branchDirection === 'LEFT' ? Position.Right : Position.Left;
+  const sourcePosition = branchDirection === 'LEFT' ? Position.Left : Position.Right;
   const summary = plainSummary(mapNode.summary_md);
+
+  if (isOverview) {
+    return (
+      <div
+        aria-label="知识库总览"
+        style={{
+          width: MINDMAP_OVERVIEW_NODE_WIDTH,
+          height: MINDMAP_OVERVIEW_NODE_HEIGHT,
+          display: 'flex',
+          alignItems: 'center',
+          padding: token.paddingLG,
+          color: token.colorTextLightSolid,
+          background: token.colorPrimary,
+          border: `1px solid ${token.colorPrimaryBorder}`,
+          borderRadius: token.borderRadiusLG,
+          boxShadow: token.boxShadowSecondary,
+          boxSizing: 'border-box',
+        }}
+      >
+        <Handle
+          id="source-left"
+          type="source"
+          position={Position.Left}
+          style={{ background: token.colorPrimary, borderColor: token.colorBgContainer }}
+        />
+        <Space size={token.marginMD} align="center">
+          <span
+            aria-hidden="true"
+            style={{
+              width: 44,
+              height: 44,
+              flex: '0 0 auto',
+              display: 'inline-flex',
+              alignItems: 'center',
+              justifyContent: 'center',
+              color: token.colorPrimary,
+              background: token.colorBgContainer,
+              borderRadius: token.borderRadiusLG,
+              fontSize: token.fontSizeHeading3,
+            }}
+          >
+            <ApartmentOutlined />
+          </span>
+          <Space direction="vertical" size={2}>
+            <Text
+              style={{
+                color: token.colorTextLightSolid,
+                opacity: 0.78,
+                fontSize: token.fontSizeSM,
+              }}
+            >
+              知识库总览
+            </Text>
+            <Text strong style={{ color: token.colorTextLightSolid, fontSize: token.fontSizeLG }}>
+              {mapNode.title}
+            </Text>
+            <Text
+              style={{
+                color: token.colorTextLightSolid,
+                opacity: 0.82,
+                fontSize: token.fontSizeSM,
+              }}
+            >
+              {summary}
+            </Text>
+          </Space>
+        </Space>
+        <Handle
+          id="source-right"
+          type="source"
+          position={Position.Right}
+          style={{ background: token.colorPrimary, borderColor: token.colorBgContainer }}
+        />
+      </div>
+    );
+  }
 
   return (
     <div
       aria-current={focused ? 'true' : undefined}
       style={{
         width: MINDMAP_NODE_WIDTH,
-        minHeight: MINDMAP_NODE_HEIGHT,
+        height: MINDMAP_NODE_HEIGHT,
         padding: token.paddingSM,
-        background: token.colorBgContainer,
-        border: `${highlighted ? 2 : 1}px solid ${highlighted ? token.colorPrimary : token.colorBorderSecondary}`,
+        overflow: 'hidden',
+        background: isChapter ? NODE_TYPE_SURFACES.chapter : token.colorBgContainer,
+        border: `${highlighted ? 2 : 1}px solid ${
+          highlighted ? token.colorPrimary : isChapter ? typeColor : token.colorBorderSecondary
+        }`,
         borderRadius: token.borderRadiusLG,
-        boxShadow: highlighted ? token.boxShadowSecondary : token.boxShadowTertiary,
+        boxShadow: highlighted
+          ? token.boxShadowSecondary
+          : isChapter
+            ? token.boxShadowTertiary
+            : 'none',
         boxSizing: 'border-box',
         position: 'relative',
       }}
@@ -45,7 +139,12 @@ export function MindMapNode({ data, selected }: NodeProps<MindMapFlowNode>) {
           background: typeColor,
         }}
       />
-      <Handle type="target" position={Position.Left} style={{ background: typeColor }} />
+      <Handle
+        id="target"
+        type="target"
+        position={targetPosition}
+        style={{ background: typeColor }}
+      />
 
       <Space direction="vertical" size={6} style={{ width: '100%' }}>
         <Space size={4} wrap>
@@ -57,7 +156,11 @@ export function MindMapNode({ data, selected }: NodeProps<MindMapFlowNode>) {
           </Text>
         </Space>
 
-        <Text strong ellipsis={{ tooltip: mapNode.title }} style={{ width: '100%' }}>
+        <Text
+          strong
+          ellipsis={{ tooltip: mapNode.title }}
+          style={{ width: '100%', fontSize: isChapter ? token.fontSizeLG : token.fontSize }}
+        >
           {mapNode.title}
         </Text>
 
@@ -95,7 +198,12 @@ export function MindMapNode({ data, selected }: NodeProps<MindMapFlowNode>) {
         </Space>
       </Space>
 
-      <Handle type="source" position={Position.Right} style={{ background: typeColor }} />
+      <Handle
+        id="source"
+        type="source"
+        position={sourcePosition}
+        style={{ background: typeColor }}
+      />
     </div>
   );
 }

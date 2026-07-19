@@ -4,12 +4,18 @@ import type { MapEdge, MapNode } from '@/shared/api/types';
 
 export const MINDMAP_NODE_WIDTH = 240;
 export const MINDMAP_NODE_HEIGHT = 156;
+export const MINDMAP_OVERVIEW_NODE_ID = '__mindmap_overview__';
+export const MINDMAP_OVERVIEW_NODE_WIDTH = 300;
+export const MINDMAP_OVERVIEW_NODE_HEIGHT = 120;
 const HORIZONTAL_GAP = 72;
 const VERTICAL_GAP = 48;
+
+export type MindMapBranchDirection = 'LEFT' | 'RIGHT';
 
 export interface MindMapNodeData extends Record<string, unknown> {
   mapNode: MapNode;
   focused: boolean;
+  branchDirection?: MindMapBranchDirection;
   onSourceJump?: (node: MapNode) => void;
 }
 
@@ -19,6 +25,59 @@ export type MindMapFlowEdge = Edge<{ mapEdge: MapEdge }>;
 export interface FlowNodeOptions {
   focusNodeId?: string;
   onSourceJump?: (node: MapNode) => void;
+}
+
+export function isMindMapOverviewNode(node: MindMapFlowNode): boolean {
+  return node.id === MINDMAP_OVERVIEW_NODE_ID;
+}
+
+/** 创建只用于前端展示的知识库总览节点，不进入接口数据和持久化流程。 */
+export function createOverviewFlowNode(
+  kbId: string,
+  title: string,
+  chapterCount: number,
+  nodeCount: number,
+): MindMapFlowNode {
+  return {
+    id: MINDMAP_OVERVIEW_NODE_ID,
+    type: 'mindMap',
+    position: { x: 0, y: 0 },
+    data: {
+      mapNode: {
+        id: MINDMAP_OVERVIEW_NODE_ID,
+        kb_id: kbId,
+        version: 1,
+        title,
+        summary_md: `${chapterCount} 个章节 · ${nodeCount} 个知识节点`,
+        node_type: 'overview',
+        chunk_refs: [],
+        image_refs: [],
+        meta: { virtual_root: true },
+      },
+      focused: false,
+    },
+  };
+}
+
+/** 用虚拟边把总览节点连接到章节节点，仅用于画布展示。 */
+export function createOverviewFlowEdges(chapters: MapNode[]): MindMapFlowEdge[] {
+  return chapters.map((chapter, index) => {
+    const mapEdge: MapEdge = {
+      id: `__mindmap_overview_edge__${index}`,
+      src: MINDMAP_OVERVIEW_NODE_ID,
+      dst: chapter.id,
+      relation: 'overview',
+    };
+
+    return {
+      id: mapEdge.id,
+      source: mapEdge.src,
+      target: mapEdge.dst,
+      type: 'smoothstep',
+      markerEnd: { type: MarkerType.ArrowClosed },
+      data: { mapEdge },
+    };
+  });
 }
 
 /**

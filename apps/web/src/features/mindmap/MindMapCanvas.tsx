@@ -3,21 +3,31 @@ import {
   Background,
   BackgroundVariant,
   Controls,
+  MarkerType,
   ReactFlow,
   type NodeMouseHandler,
   type NodeTypes,
   type ReactFlowInstance,
 } from '@xyflow/react';
-import { theme } from 'antd';
+import { Space, Spin, Typography, theme } from 'antd';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 
 import '@xyflow/react/dist/style.css';
 
-import type { MapGraph, MapNode, SourceAnchor } from '@/shared/api/types';
+import type { Kb, MapGraph, MapNode, SourceAnchor } from '@/shared/api/types';
 import { EmptyState, LoadingState } from '@/shared/components';
 import { useApiClient } from '@/shared/hooks';
 
-import { toFlowEdges, toFlowNodes, type MindMapFlowEdge, type MindMapFlowNode } from './adapters';
+import {
+  MINDMAP_OVERVIEW_NODE_ID,
+  createOverviewFlowEdges,
+  createOverviewFlowNode,
+  isMindMapOverviewNode,
+  toFlowEdges,
+  toFlowNodes,
+  type MindMapFlowEdge,
+  type MindMapFlowNode,
+} from './adapters';
 import { layoutMindMap } from './layout';
 import { MindMapNode } from './nodes/MindMapNode';
 
@@ -58,6 +68,10 @@ export function MindMapCanvas({
     queryKey: ['map', kbId],
     queryFn: () => client.request<MapGraph>(`/kbs/${kbId}/map`),
   });
+  const { data: kb } = useQuery({
+    queryKey: ['kb', kbId],
+    queryFn: () => client.request<Kb>(`/kbs/${kbId}`),
+  });
 
   const jumpSource = useCallback(
     async (node: MapNode) => {
@@ -69,8 +83,28 @@ export function MindMapCanvas({
     [client, onSourceJump],
   );
 
-  const layoutInputNodes = useMemo(() => toFlowNodes(data?.nodes ?? []), [data?.nodes]);
-  const flowEdges = useMemo(() => toFlowEdges(data?.edges ?? []), [data?.edges]);
+  const chapterNodes = useMemo(
+    () => (data?.nodes ?? []).filter((node) => node.node_type === 'chapter'),
+    [data?.nodes],
+  );
+  const layoutInputNodes = useMemo(() => {
+    const contentNodes = toFlowNodes(data?.nodes ?? []);
+    if (contentNodes.length === 0) return contentNodes;
+
+    return [
+      createOverviewFlowNode(
+        kbId,
+        kb?.name ?? '知识库总览',
+        chapterNodes.length,
+        contentNodes.length,
+      ),
+      ...contentNodes,
+    ];
+  }, [chapterNodes.length, data?.nodes, kb?.name, kbId]);
+  const flowEdges = useMemo(
+    () => [...createOverviewFlowEdges(chapterNodes), ...toFlowEdges(data?.edges ?? [])],
+    [chapterNodes, data?.edges],
+  );
   const graphKey = useMemo(
     () =>
       `${layoutInputNodes.map((node) => node.id).join('|')}::${flowEdges
@@ -91,10 +125,32 @@ export function MindMapCanvas({
       })),
     [focusNodeId, jumpSource, positionedNodes],
   );
+  const renderedEdges = useMemo(() => {
+    const nodesById = new Map(flowNodes.map((node) => [node.id, node]));
+
+    return flowEdges.map((edge) => {
+      if (edge.source !== MINDMAP_OVERVIEW_NODE_ID) return edge;
+
+      const direction = nodesById.get(edge.target)?.data.branchDirection ?? 'RIGHT';
+      return {
+        ...edge,
+        sourceHandle: direction === 'LEFT' ? 'source-left' : 'source-right',
+        targetHandle: 'target',
+        markerEnd: { type: MarkerType.ArrowClosed, color: token.colorPrimaryBorderHover },
+        style: {
+          stroke: token.colorPrimaryBorderHover,
+          strokeWidth: 2,
+          strokeDasharray: '8 6',
+        },
+      };
+    });
+  }, [flowEdges, flowNodes, token.colorPrimaryBorderHover]);
   const layoutReady = layoutState.graphKey === graphKey && layoutState.ready;
 
   const handleNodeClick: NodeMouseHandler<MindMapFlowNode> = useCallback(
-    (_event, node) => onNodeSelect?.(node.data.mapNode),
+    (_event, node) => {
+      if (!isMindMapOverviewNode(node)) onNodeSelect?.(node.data.mapNode);
+    },
     [onNodeSelect],
   );
 
@@ -121,7 +177,7 @@ export function MindMapCanvas({
     if (!flowInstance || !layoutReady || focusNodeId || flowNodes.length === 0) return;
 
     const frame = requestAnimationFrame(() => {
-      void flowInstance.fitView({ padding: 0.15, maxZoom: 1, duration: 300 });
+      void flowInstance.fitView({ padding: 0.1, maxZoom: 1, duration: 300 });
     });
     return () => cancelAnimationFrame(frame);
   }, [flowInstance, flowNodes.length, focusNodeId, layoutReady]);
@@ -142,23 +198,59 @@ export function MindMapCanvas({
     return <EmptyState description="该库还没有导图，去资料页上传后重建" />;
 
   return (
-    <div style={{ width: '100%', height: '100%', background: token.colorBgLayout }}>
+    <div
+      style={{
+        width: '100%',
+        height: '100%',
+        position: 'relative',
+        overflow: 'hidden',
+        background: token.colorBgLayout,
+      }}
+    >
       <ReactFlow<MindMapFlowNode, MindMapFlowEdge>
         nodes={flowNodes}
-        edges={flowEdges}
+        edges={renderedEdges}
         nodeTypes={nodeTypes}
         onInit={setFlowInstance}
         onNodeClick={handleNodeClick}
         fitView
-        fitViewOptions={{ padding: 0.15, maxZoom: 1 }}
-        minZoom={0.1}
+        fitViewOptions={{ padding: 0.1, maxZoom: 1 }}
+        minZoom={0.2}
         maxZoom={2}
         nodesConnectable={false}
         onlyRenderVisibleElements
+        defaultEdgeOptions={{
+          style: { stroke: token.colorTextQuaternary, strokeWidth: 1.5 },
+        }}
+        style={{ opacity: layoutReady ? 1 : 0, transition: 'opacity 180ms ease' }}
       >
-        <Background variant={BackgroundVariant.Dots} gap={20} size={1} />
-        <Controls showInteractive={false} />
+        <Background
+          variant={BackgroundVariant.Dots}
+          gap={20}
+          size={1}
+          color={token.colorFillSecondary}
+        />
+        <Controls position="bottom-right" showInteractive={false} />
       </ReactFlow>
+
+      {!layoutReady && (
+        <Space
+          direction="vertical"
+          align="center"
+          size={token.marginSM}
+          style={{
+            position: 'absolute',
+            inset: 0,
+            zIndex: 2,
+            justifyContent: 'center',
+            pointerEvents: 'none',
+            background: token.colorBgLayout,
+          }}
+        >
+          <Spin size="small" />
+          <Typography.Text type="secondary">正在整理导图布局…</Typography.Text>
+        </Space>
+      )}
     </div>
   );
 }
