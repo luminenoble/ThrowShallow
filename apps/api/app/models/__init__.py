@@ -4,7 +4,9 @@ from app.models.document import (
     Chunk,
     Document,
     ExamQuestion,
+    GateDecision,
     ImageAsset,
+    IngestStageRecord,
     Page,
 )
 from app.models.infra import ApiUsage, TaskRecord
@@ -22,6 +24,8 @@ __all__ = [
     "Chunk",
     "ImageAsset",
     "ExamQuestion",
+    "IngestStageRecord",
+    "GateDecision",
     "ApiUsage",
     "TaskRecord",
     "MapNode",

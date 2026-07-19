@@ -1,9 +1,9 @@
-"""owner: EXT —— Document / Page / Chunk / ImageAsset / ExamQuestion。"""
+"""owner: EXT —— Document / Page / Chunk / ImageAsset / ExamQuestion / 管线与门控日志。"""
 
 from __future__ import annotations
 
 from pgvector.sqlalchemy import Vector
-from sqlalchemy import JSON, ForeignKey, Integer, String, Text
+from sqlalchemy import JSON, Float, ForeignKey, Integer, String, Text, UniqueConstraint
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.core.config import get_settings
@@ -79,3 +79,29 @@ class ExamQuestion(Base, TimestampMixin):
     stem: Mapped[str] = mapped_column(Text)
     answer: Mapped[str | None] = mapped_column(Text, nullable=True)
     chunk_refs: Mapped[list] = mapped_column(JSON, default=list)
+
+
+class IngestStageRecord(Base, TimestampMixin):
+    """摄取管线 stage 完成状态（doc_id + stage 幂等标记，失败可断点重跑）。"""
+
+    __tablename__ = "ingest_stage_records"
+    __table_args__ = (UniqueConstraint("doc_id", "stage", name="uq_ingest_doc_stage"),)
+
+    id: Mapped[str] = mapped_column(String, primary_key=True, default=new_uuid)
+    doc_id: Mapped[str] = mapped_column(ForeignKey("documents.id"), index=True)
+    stage: Mapped[str] = mapped_column(String)  # normalize | ocr | images | chunking | exam | embed
+    status: Mapped[str] = mapped_column(String, default="done")  # done | failed
+    detail: Mapped[dict | None] = mapped_column(JSON, nullable=True)
+
+
+class GateDecision(Base, TimestampMixin):
+    """图片门控决策日志：Demo 展示省了多少 VLM 调用，也是将来 learned router 的训练集。"""
+
+    __tablename__ = "gate_decisions"
+
+    id: Mapped[str] = mapped_column(String, primary_key=True, default=new_uuid)
+    image_id: Mapped[str] = mapped_column(ForeignKey("image_assets.id"), index=True)
+    query: Mapped[str | None] = mapped_column(Text, nullable=True)  # 触发场景/问题
+    features: Mapped[dict] = mapped_column(JSON, default=dict)  # 面积占比、OCR 覆盖率等
+    decision: Mapped[str] = mapped_column(String)  # skipped | cached | analyzed
+    cost_saved: Mapped[float] = mapped_column(Float, default=0.0)  # 省下的 VLM 调用次数
