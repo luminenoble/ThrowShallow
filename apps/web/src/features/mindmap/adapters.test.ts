@@ -53,4 +53,13 @@ describe('mindmap adapters', () => {
       data: { mapEdge: edge },
     });
   });
+
+  it('优先使用 meta.position 中的有效手动坐标', () => {
+    const node = mapNode('pinned-node');
+    node.meta.position = { x: 720, y: 360 };
+
+    const [result] = toFlowNodes([node]);
+
+    expect(result.position).toEqual({ x: 720, y: 360 });
+  });
 });

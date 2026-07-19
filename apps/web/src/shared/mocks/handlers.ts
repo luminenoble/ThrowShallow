@@ -39,6 +39,40 @@ const err = (status: number, code: string, message: string) =>
 
 const userOut = (u: UserRec) => ({ id: u.id, email: u.email, display_name: u.display_name });
 const page = <T>(items: T[]) => ({ items, total: items.length, page: 1, size: items.length });
+const MAP_NODE_OVERRIDES_KEY = 'reviewagent.mock.map-node-overrides';
+const mapNodeOverrides = new Map<string, any>();
+let mapNodeOverridesLoaded = false;
+
+const loadMapNodeOverrides = () => {
+  if (mapNodeOverridesLoaded) return;
+  mapNodeOverridesLoaded = true;
+  try {
+    const saved = globalThis.localStorage?.getItem(MAP_NODE_OVERRIDES_KEY);
+    if (!saved) return;
+    Object.entries(JSON.parse(saved) as Record<string, unknown>).forEach(([id, node]) => {
+      mapNodeOverrides.set(id, node);
+    });
+  } catch {
+    /* localStorage 不可用时退化为当前页面生命周期内保存 */
+  }
+};
+
+const persistMapNodeOverrides = () => {
+  try {
+    globalThis.localStorage?.setItem(
+      MAP_NODE_OVERRIDES_KEY,
+      JSON.stringify(Object.fromEntries(mapNodeOverrides)),
+    );
+  } catch {
+    /* Mock 持久化失败不影响接口返回 */
+  }
+};
+
+const mapNodeOut = (node: any) => {
+  loadMapNodeOverrides();
+  const override = mapNodeOverrides.get(node.id);
+  return override ? { ...node, ...override, meta: { ...node.meta, ...override.meta } } : node;
+};
 
 export const handlers = [
   http.post(`${BASE}/auth/register`, async ({ request }) => {
@@ -236,7 +270,48 @@ export const handlers = [
 
   http.get(`${BASE}/kbs/:id/map`, ({ params }) => {
     if (params.id !== fixtures.kb.kb.id) return HttpResponse.json({ nodes: [], edges: [] });
-    return HttpResponse.json(fixtures.map);
+    return HttpResponse.json({
+      ...fixtures.map,
+      nodes: (fixtures.map.nodes as any[]).map(mapNodeOut),
+    });
+  }),
+
+  http.patch(`${BASE}/map/nodes/:id`, async ({ request, params }) => {
+    const user = userFromAuth(request);
+    if (!user) return err(401, 'AUTH_REQUIRED', '未登录');
+
+    const baseNode = (fixtures.map.nodes as any[]).find((node) => node.id === params.id);
+    if (!baseNode) return err(404, 'NODE_NOT_FOUND', '节点不存在');
+
+    const role = roleOf(baseNode.kb_id, user.id);
+    if (role !== 'owner' && role !== 'editor') return err(403, 'ROLE_REQUIRED', '需要 Editor');
+
+    const currentNode = mapNodeOut(baseNode);
+    const body = (await request.json()) as any;
+    if (body.version !== currentNode.version) {
+      return HttpResponse.json(
+        {
+          error: {
+            code: 'VERSION_CONFLICT',
+            message: '他人已修改该节点',
+            detail: { current_version: currentNode.version, node: currentNode },
+          },
+        },
+        { status: 409 },
+      );
+    }
+
+    const nextNode = {
+      ...currentNode,
+      ...body,
+      id: currentNode.id,
+      kb_id: currentNode.kb_id,
+      version: currentNode.version + 1,
+      meta: body.meta ? { ...currentNode.meta, ...body.meta } : currentNode.meta,
+    };
+    mapNodeOverrides.set(nextNode.id, nextNode);
+    persistMapNodeOverrides();
+    return HttpResponse.json(nextNode);
   }),
 
   http.get(`${BASE}/map/nodes/:id/sources`, ({ params }) => {

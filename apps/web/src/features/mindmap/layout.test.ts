@@ -104,4 +104,16 @@ describe('layoutMindMap', () => {
     expect(byId.get('chapter-a')!.data.branchDirection).toBe('LEFT');
     expect(byId.get('chapter-b')!.data.branchDirection).toBe('RIGHT');
   });
+
+  it('preserves a valid position saved in node meta', async () => {
+    const pinnedNode = mapNode('pinned');
+    pinnedNode.meta.position = { x: 880, y: 420 };
+    const nodes = toFlowNodes([pinnedNode, mapNode('child')]);
+    const edges = toFlowEdges([mapEdge('edge', 'pinned', 'child')]);
+
+    const result = await layoutMindMap(nodes, edges);
+    const pinnedResult = result.find((node) => node.id === 'pinned');
+
+    expect(pinnedResult?.position).toEqual({ x: 880, y: 420 });
+  });
 });

@@ -6,6 +6,7 @@ import {
   MINDMAP_OVERVIEW_NODE_HEIGHT,
   MINDMAP_OVERVIEW_NODE_ID,
   MINDMAP_OVERVIEW_NODE_WIDTH,
+  getMapNodePosition,
   isMindMapOverviewNode,
   type MindMapBranchDirection,
   type MindMapFlowEdge,
@@ -260,7 +261,7 @@ export async function layoutMindMap(
 
   return nodes.map((node) => ({
     ...node,
-    position: positions.get(node.id) ?? node.position,
+    position: getMapNodePosition(node.data.mapNode) ?? positions.get(node.id) ?? node.position,
     data: {
       ...node.data,
       branchDirection: packedOverview?.branchDirections.get(node.id),

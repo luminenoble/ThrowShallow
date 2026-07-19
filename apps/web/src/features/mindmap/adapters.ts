@@ -15,6 +15,7 @@ export type MindMapBranchDirection = 'LEFT' | 'RIGHT';
 export interface MindMapNodeData extends Record<string, unknown> {
   mapNode: MapNode;
   focused: boolean;
+  saving?: boolean;
   branchDirection?: MindMapBranchDirection;
   onSourceJump?: (node: MapNode) => void;
 }
@@ -25,6 +26,30 @@ export type MindMapFlowEdge = Edge<{ mapEdge: MapEdge }>;
 export interface FlowNodeOptions {
   focusNodeId?: string;
   onSourceJump?: (node: MapNode) => void;
+}
+
+export interface MindMapPosition {
+  x: number;
+  y: number;
+}
+
+/** 从节点 meta 中读取经过校验的手动坐标。 */
+export function getMapNodePosition(mapNode: MapNode): MindMapPosition | undefined {
+  const position = mapNode.meta.position;
+  if (
+    !position ||
+    typeof position !== 'object' ||
+    !('x' in position) ||
+    !('y' in position) ||
+    typeof position.x !== 'number' ||
+    typeof position.y !== 'number' ||
+    !Number.isFinite(position.x) ||
+    !Number.isFinite(position.y)
+  ) {
+    return undefined;
+  }
+
+  return { x: position.x, y: position.y };
 }
 
 export function isMindMapOverviewNode(node: MindMapFlowNode): boolean {
@@ -41,6 +66,7 @@ export function createOverviewFlowNode(
   return {
     id: MINDMAP_OVERVIEW_NODE_ID,
     type: 'mindMap',
+    draggable: false,
     position: { x: 0, y: 0 },
     data: {
       mapNode: {
@@ -90,7 +116,7 @@ export function toFlowNodes(nodes: MapNode[], options: FlowNodeOptions = {}): Mi
   return nodes.map((mapNode, index) => ({
     id: mapNode.id,
     type: 'mindMap',
-    position: {
+    position: getMapNodePosition(mapNode) ?? {
       x: (index % columns) * (MINDMAP_NODE_WIDTH + HORIZONTAL_GAP),
       y: Math.floor(index / columns) * (MINDMAP_NODE_HEIGHT + VERTICAL_GAP),
     },

@@ -1,33 +1,37 @@
-import { useQuery } from '@tanstack/react-query';
 import {
   Background,
   BackgroundVariant,
   Controls,
   MarkerType,
   ReactFlow,
+  type OnNodeDrag,
   type NodeMouseHandler,
   type NodeTypes,
+  type OnNodesChange,
   type ReactFlowInstance,
+  type XYPosition,
 } from '@xyflow/react';
 import { Space, Spin, Typography, theme } from 'antd';
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 import '@xyflow/react/dist/style.css';
 
-import type { Kb, MapGraph, MapNode, SourceAnchor } from '@/shared/api/types';
+import type { MapNode, SourceAnchor } from '@/shared/api/types';
 import { EmptyState, LoadingState } from '@/shared/components';
-import { useApiClient } from '@/shared/hooks';
+import { useApiClient, useKbRole } from '@/shared/hooks';
 
 import {
   MINDMAP_OVERVIEW_NODE_ID,
   createOverviewFlowEdges,
   createOverviewFlowNode,
+  getMapNodePosition,
   isMindMapOverviewNode,
   toFlowEdges,
   toFlowNodes,
   type MindMapFlowEdge,
   type MindMapFlowNode,
 } from './adapters';
+import { useMapData } from './hooks/useMapData';
 import { layoutMindMap } from './layout';
 import { MindMapNode } from './nodes/MindMapNode';
 
@@ -55,6 +59,9 @@ export function MindMapCanvas({
 }: MindMapCanvasProps) {
   const client = useApiClient();
   const { token } = theme.useToken();
+  const { kb, can } = useKbRole(kbId);
+  const { data, isLoading, saveNodePosition, savingNodeId } = useMapData(kbId);
+  const canEdit = can('editor');
   const [flowInstance, setFlowInstance] = useState<ReactFlowInstance<
     MindMapFlowNode,
     MindMapFlowEdge
@@ -64,14 +71,8 @@ export function MindMapCanvas({
     nodes: [],
     ready: false,
   });
-  const { data, isLoading } = useQuery({
-    queryKey: ['map', kbId],
-    queryFn: () => client.request<MapGraph>(`/kbs/${kbId}/map`),
-  });
-  const { data: kb } = useQuery({
-    queryKey: ['kb', kbId],
-    queryFn: () => client.request<Kb>(`/kbs/${kbId}`),
-  });
+  const [dragPositions, setDragPositions] = useState<Record<string, XYPosition>>({});
+  const layoutRequestKeyRef = useRef('');
 
   const jumpSource = useCallback(
     async (node: MapNode) => {
@@ -107,23 +108,42 @@ export function MindMapCanvas({
   );
   const graphKey = useMemo(
     () =>
-      `${layoutInputNodes.map((node) => node.id).join('|')}::${flowEdges
+      `${kbId}::${layoutInputNodes.map((node) => node.id).join('|')}::${flowEdges
         .map((edge) => `${edge.source}>${edge.target}`)
         .join('|')}`,
-    [flowEdges, layoutInputNodes],
+    [flowEdges, kbId, layoutInputNodes],
   );
-  const positionedNodes = layoutState.graphKey === graphKey ? layoutState.nodes : layoutInputNodes;
+  const positionedNodes = useMemo(() => {
+    if (layoutState.graphKey !== graphKey) return layoutInputNodes;
+
+    const latestNodes = new Map(layoutInputNodes.map((node) => [node.id, node]));
+    return layoutState.nodes.map((node) => {
+      const latestNode = latestNodes.get(node.id);
+      if (!latestNode) return node;
+      return {
+        ...node,
+        position: getMapNodePosition(latestNode.data.mapNode) ?? node.position,
+        data: {
+          ...latestNode.data,
+          branchDirection: node.data.branchDirection,
+        },
+      };
+    });
+  }, [graphKey, layoutInputNodes, layoutState.graphKey, layoutState.nodes]);
   const flowNodes = useMemo(
     () =>
       positionedNodes.map((node) => ({
         ...node,
+        position: dragPositions[node.id] ?? node.position,
+        draggable: !isMindMapOverviewNode(node) && canEdit && !savingNodeId,
         data: {
           ...node.data,
           focused: node.id === focusNodeId,
+          saving: node.id === savingNodeId,
           onSourceJump: (mapNode: MapNode) => void jumpSource(mapNode),
         },
       })),
-    [focusNodeId, jumpSource, positionedNodes],
+    [canEdit, dragPositions, focusNodeId, jumpSource, positionedNodes, savingNodeId],
   );
   const renderedEdges = useMemo(() => {
     const nodesById = new Map(flowNodes.map((node) => [node.id, node]));
@@ -154,7 +174,44 @@ export function MindMapCanvas({
     [onNodeSelect],
   );
 
+  const handleNodesChange: OnNodesChange<MindMapFlowNode> = useCallback((changes) => {
+    setDragPositions((current) => {
+      let next = current;
+      changes.forEach((change) => {
+        if (
+          change.type !== 'position' ||
+          !change.position ||
+          change.id === MINDMAP_OVERVIEW_NODE_ID
+        ) {
+          return;
+        }
+        if (next === current) next = { ...current };
+        next[change.id] = change.position;
+      });
+      return next;
+    });
+  }, []);
+
+  const handleNodeDragStop: OnNodeDrag<MindMapFlowNode> = useCallback(
+    (_event, node) => {
+      if (!canEdit || isMindMapOverviewNode(node) || savingNodeId) return;
+
+      void saveNodePosition({ node: node.data.mapNode, position: node.position })
+        .catch(() => undefined)
+        .finally(() => {
+          setDragPositions((current) => {
+            const next = { ...current };
+            delete next[node.id];
+            return next;
+          });
+        });
+    },
+    [canEdit, saveNodePosition, savingNodeId],
+  );
+
   useEffect(() => {
+    if (layoutRequestKeyRef.current === graphKey) return () => undefined;
+    layoutRequestKeyRef.current = graphKey;
     let cancelled = false;
     setLayoutState({ graphKey, nodes: layoutInputNodes, ready: layoutInputNodes.length === 0 });
 
@@ -212,11 +269,14 @@ export function MindMapCanvas({
         edges={renderedEdges}
         nodeTypes={nodeTypes}
         onInit={setFlowInstance}
+        onNodesChange={handleNodesChange}
         onNodeClick={handleNodeClick}
+        onNodeDragStop={handleNodeDragStop}
         fitView
         fitViewOptions={{ padding: 0.1, maxZoom: 1 }}
         minZoom={0.2}
         maxZoom={2}
+        nodesDraggable={canEdit}
         nodesConnectable={false}
         onlyRenderVisibleElements
         defaultEdgeOptions={{
