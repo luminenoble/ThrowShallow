@@ -39,6 +39,8 @@ graph LR
 
 实现为 pipeline stage 链，每 stage 幂等（以 doc_id + stage 记录完成状态），失败可从断点重跑。任务进度按 stage 权重上报 `TaskPort`。
 
+切块与检索的结构化升级（outline/summarize stage、文档逻辑树、coarse-to-fine 检索）见 `ext-chunk-tree.md`。
+
 关键实现约定：
 
 - OCR 结果、页面渲染图、图片缩略图全部写 StoragePort 并落库引用，**同一文档只处理一次**

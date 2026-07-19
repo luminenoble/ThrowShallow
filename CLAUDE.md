@@ -32,6 +32,7 @@ ReviewAgent：多模态复习资料 → 可溯源思维导图 → 图谱问答 �
 | `docs/develop/interface-spec.md` | **接口规范（契约唯一来源）**：仓库结构、REST 约定、核心数据契约（SourceAnchor/Chunk/ImageAsset/MapNode/QaMessage/SyncEvent）、端点归属、Protocol 定义、前端组件契约、Mock 策略、占位清单、契约变更流程 |
 | `docs/develop/scaffold-plan.md` | M0 脚手架搭建执行方案（Claude Code 按此执行） |
 | `docs/develop/module-extraction.md` | EXT 模块开发文档：摄取管线、优化层实现 |
+| `docs/develop/ext-chunk-tree.md` | EXT 文档逻辑树设计：RAPTOR 式层级摘要、coarse-to-fine 检索、与 MAP 图的独立边界 |
 | `docs/develop/module-mindmap.md` | MAP 模块开发文档：AI 建图、图谱 CRUD、画布 |
 | `docs/develop/module-qa.md` | QA 模块开发文档：问答编排、SSE、adopt 流程 |
 | `docs/develop/module-ui.md` | UI 模块开发文档：路由信息架构、三栏主工作区、设计系统 |
