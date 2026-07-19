@@ -76,9 +76,12 @@ def clone_qa() -> dict:
 
 
 async def seed_database(session: AsyncSession) -> None:
-    """幂等写入演示用户 / 知识库 / 成员，供 seed_demo.py 与测试复用。"""
+    """幂等写入演示用户 / 知识库 / 成员 / 文档 / 页 / chunk / 图片，供 seed_demo.py 与测试复用。
+
+    EXT 端点自 M1 起走 DB 查询，讲义 fixtures 需入库；导图/问答仍由各自 stub 从 fixtures 读。
+    """
     from app.core.security import hash_password
-    from app.models import KbMember, KnowledgeBase, User
+    from app.models import Chunk, Document, ImageAsset, KbMember, KnowledgeBase, Page, User
 
     for user in kb_fixture["users"]:
         if await session.get(User, user["id"]) is None:
@@ -107,5 +110,19 @@ async def seed_database(session: AsyncSession) -> None:
             session.add(
                 KbMember(kb_id=member["kb_id"], user_id=member["user_id"], role=member["role"])
             )
+
+    document = documents_fixture["document"]
+    if await session.get(Document, document["id"]) is None:
+        session.add(Document(**document))
+    for page in documents_fixture["pages"]:
+        if await session.get(Page, page["id"]) is None:
+            session.add(Page(**page))
+    for chunk in chunks_fixture:
+        if await session.get(Chunk, chunk["id"]) is None:
+            session.add(Chunk(**chunk))
+    for image in images_fixture:
+        if await session.get(ImageAsset, image["id"]) is None:
+            # thumb_url 是 API 出参形态；DB 存 thumb_key（fixtures 无实际文件，端点兜底占位图）
+            session.add(ImageAsset(**{k: v for k, v in image.items() if k != "thumb_url"}))
 
     await session.commit()

@@ -111,6 +111,73 @@
         "title": "CompressedContext",
         "type": "object"
       },
+      "DocumentDetailOut": {
+        "properties": {
+          "filename": {
+            "title": "Filename",
+            "type": "string"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "kb_id": {
+            "title": "Kb Id",
+            "type": "string"
+          },
+          "page_count": {
+            "default": 0,
+            "title": "Page Count",
+            "type": "integer"
+          },
+          "pages": {
+            "items": {
+              "$ref": "#/components/schemas/PageOut"
+            },
+            "title": "Pages",
+            "type": "array"
+          },
+          "status": {
+            "title": "Status",
+            "type": "string"
+          },
+          "storage_key": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Storage Key"
+          },
+          "type": {
+            "title": "Type",
+            "type": "string"
+          },
+          "uploader_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Uploader Id"
+          }
+        },
+        "required": [
+          "id",
+          "kb_id",
+          "filename",
+          "type",
+          "status"
+        ],
+        "title": "DocumentDetailOut",
+        "type": "object"
+      },
       "EdgeCreateIn": {
         "properties": {
           "dst": {
@@ -642,6 +709,56 @@
         "title": "NodeUpdateIn",
         "type": "object"
       },
+      "PageOut": {
+        "properties": {
+          "doc_id": {
+            "title": "Doc Id",
+            "type": "string"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "kb_id": {
+            "title": "Kb Id",
+            "type": "string"
+          },
+          "ocr_text": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ocr Text"
+          },
+          "page_no": {
+            "title": "Page No",
+            "type": "integer"
+          },
+          "render_key": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Render Key"
+          }
+        },
+        "required": [
+          "id",
+          "kb_id",
+          "doc_id",
+          "page_no"
+        ],
+        "title": "PageOut",
+        "type": "object"
+      },
       "RegisterIn": {
         "properties": {
           "display_name": {
@@ -817,6 +934,24 @@
           "user"
         ],
         "title": "TokenOut",
+        "type": "object"
+      },
+      "UploadOut": {
+        "properties": {
+          "doc_id": {
+            "title": "Doc Id",
+            "type": "string"
+          },
+          "task_id": {
+            "title": "Task Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "task_id",
+          "doc_id"
+        ],
+        "title": "UploadOut",
         "type": "object"
       },
       "UserOut": {
@@ -1062,9 +1197,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "additionalProperties": true,
-                  "title": "Response Get Document Api V1 Documents  Doc Id  Get",
-                  "type": "object"
+                  "$ref": "#/components/schemas/DocumentDetailOut"
                 }
               }
             },
@@ -1250,6 +1383,51 @@
           }
         ],
         "summary": "Analyze Image",
+        "tags": [
+          "extraction"
+        ]
+      }
+    },
+    "/api/v1/images/{image_id}/thumb": {
+      "get": {
+        "operationId": "get_image_thumb_api_v1_images__image_id__thumb_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "image_id",
+            "required": true,
+            "schema": {
+              "title": "Image Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Get Image Thumb",
         "tags": [
           "extraction"
         ]
@@ -1591,6 +1769,22 @@
               "title": "K",
               "type": "integer"
             }
+          },
+          {
+            "in": "query",
+            "name": "kinds",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Kinds"
+            }
           }
         ],
         "responses": {
@@ -1639,6 +1833,26 @@
             "schema": {
               "title": "Kb Id",
               "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "page",
+            "required": false,
+            "schema": {
+              "default": 1,
+              "title": "Page",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "size",
+            "required": false,
+            "schema": {
+              "default": 50,
+              "title": "Size",
+              "type": "integer"
             }
           }
         ],
@@ -1704,9 +1918,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "additionalProperties": true,
-                  "title": "Response Upload Document Api V1 Kbs  Kb Id  Documents Post",
-                  "type": "object"
+                  "$ref": "#/components/schemas/UploadOut"
                 }
               }
             },

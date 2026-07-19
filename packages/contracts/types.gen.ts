@@ -141,6 +141,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/images/{image_id}/thumb": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Image Thumb */
+        get: operations["get_image_thumb_api_v1_images__image_id__thumb_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/internal/compress": {
         parameters: {
             query?: never;
@@ -590,6 +607,30 @@ export interface components {
              */
             token_len: number;
         };
+        /** DocumentDetailOut */
+        DocumentDetailOut: {
+            /** Filename */
+            filename: string;
+            /** Id */
+            id: string;
+            /** Kb Id */
+            kb_id: string;
+            /**
+             * Page Count
+             * @default 0
+             */
+            page_count: number;
+            /** Pages */
+            pages?: components["schemas"]["PageOut"][];
+            /** Status */
+            status: string;
+            /** Storage Key */
+            storage_key?: string | null;
+            /** Type */
+            type: string;
+            /** Uploader Id */
+            uploader_id?: string | null;
+        };
         /** EdgeCreateIn */
         EdgeCreateIn: {
             /** Dst */
@@ -792,6 +833,21 @@ export interface components {
             /** Version */
             version: number;
         };
+        /** PageOut */
+        PageOut: {
+            /** Doc Id */
+            doc_id: string;
+            /** Id */
+            id: string;
+            /** Kb Id */
+            kb_id: string;
+            /** Ocr Text */
+            ocr_text?: string | null;
+            /** Page No */
+            page_no: number;
+            /** Render Key */
+            render_key?: string | null;
+        };
         /** RegisterIn */
         RegisterIn: {
             /** Display Name */
@@ -856,6 +912,13 @@ export interface components {
              */
             token_type: string;
             user: components["schemas"]["UserOut"];
+        };
+        /** UploadOut */
+        UploadOut: {
+            /** Doc Id */
+            doc_id: string;
+            /** Task Id */
+            task_id: string;
         };
         /** UserOut */
         UserOut: {
@@ -991,9 +1054,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": {
-                        [key: string]: unknown;
-                    };
+                    "application/json": components["schemas"]["DocumentDetailOut"];
                 };
             };
             /** @description Validation Error */
@@ -1140,6 +1201,37 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ImageAsset"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_image_thumb_api_v1_images__image_id__thumb_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                image_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
                 };
             };
             /** @description Validation Error */
@@ -1374,6 +1466,7 @@ export interface operations {
             query?: {
                 q?: string;
                 k?: number;
+                kinds?: string | null;
             };
             header?: never;
             path: {
@@ -1407,7 +1500,10 @@ export interface operations {
     };
     list_documents_api_v1_kbs__kb_id__documents_get: {
         parameters: {
-            query?: never;
+            query?: {
+                page?: number;
+                size?: number;
+            };
             header?: never;
             path: {
                 kb_id: string;
@@ -1459,9 +1555,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": {
-                        [key: string]: unknown;
-                    };
+                    "application/json": components["schemas"]["UploadOut"];
                 };
             };
             /** @description Validation Error */
