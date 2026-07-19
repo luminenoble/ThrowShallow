@@ -40,7 +40,13 @@ const err = (status: number, code: string, message: string) =>
 const userOut = (u: UserRec) => ({ id: u.id, email: u.email, display_name: u.display_name });
 const page = <T>(items: T[]) => ({ items, total: items.length, page: 1, size: items.length });
 const MAP_NODE_OVERRIDES_KEY = 'reviewagent.mock.map-node-overrides';
+const MAP_DELETED_NODE_IDS_KEY = 'reviewagent.mock.map-deleted-node-ids';
+const MAP_EDGE_ADDITIONS_KEY = 'reviewagent.mock.map-edge-additions';
+const MAP_DELETED_EDGE_IDS_KEY = 'reviewagent.mock.map-deleted-edge-ids';
 const mapNodeOverrides = new Map<string, any>();
+const mapDeletedNodeIds = new Set<string>();
+const mapEdgeAdditions = new Map<string, any>();
+const mapDeletedEdgeIds = new Set<string>();
 let mapNodeOverridesLoaded = false;
 
 const loadMapNodeOverrides = () => {
@@ -48,10 +54,25 @@ const loadMapNodeOverrides = () => {
   mapNodeOverridesLoaded = true;
   try {
     const saved = globalThis.localStorage?.getItem(MAP_NODE_OVERRIDES_KEY);
-    if (!saved) return;
-    Object.entries(JSON.parse(saved) as Record<string, unknown>).forEach(([id, node]) => {
-      mapNodeOverrides.set(id, node);
-    });
+    if (saved) {
+      Object.entries(JSON.parse(saved) as Record<string, unknown>).forEach(([id, node]) => {
+        mapNodeOverrides.set(id, node);
+      });
+    }
+    const deleted = globalThis.localStorage?.getItem(MAP_DELETED_NODE_IDS_KEY);
+    if (deleted) {
+      (JSON.parse(deleted) as string[]).forEach((id) => mapDeletedNodeIds.add(id));
+    }
+    const savedEdges = globalThis.localStorage?.getItem(MAP_EDGE_ADDITIONS_KEY);
+    if (savedEdges) {
+      Object.entries(JSON.parse(savedEdges) as Record<string, unknown>).forEach(([id, edge]) => {
+        mapEdgeAdditions.set(id, edge);
+      });
+    }
+    const deletedEdges = globalThis.localStorage?.getItem(MAP_DELETED_EDGE_IDS_KEY);
+    if (deletedEdges) {
+      (JSON.parse(deletedEdges) as string[]).forEach((id) => mapDeletedEdgeIds.add(id));
+    }
   } catch {
     /* localStorage 不可用时退化为当前页面生命周期内保存 */
   }
@@ -63,6 +84,18 @@ const persistMapNodeOverrides = () => {
       MAP_NODE_OVERRIDES_KEY,
       JSON.stringify(Object.fromEntries(mapNodeOverrides)),
     );
+    globalThis.localStorage?.setItem(
+      MAP_DELETED_NODE_IDS_KEY,
+      JSON.stringify([...mapDeletedNodeIds]),
+    );
+    globalThis.localStorage?.setItem(
+      MAP_EDGE_ADDITIONS_KEY,
+      JSON.stringify(Object.fromEntries(mapEdgeAdditions)),
+    );
+    globalThis.localStorage?.setItem(
+      MAP_DELETED_EDGE_IDS_KEY,
+      JSON.stringify([...mapDeletedEdgeIds]),
+    );
   } catch {
     /* Mock 持久化失败不影响接口返回 */
   }
@@ -72,6 +105,44 @@ const mapNodeOut = (node: any) => {
   loadMapNodeOverrides();
   const override = mapNodeOverrides.get(node.id);
   return override ? { ...node, ...override, meta: { ...node.meta, ...override.meta } } : node;
+};
+
+const mapNodesFor = (kbId: string) => {
+  loadMapNodeOverrides();
+  const fixtureNodes = (fixtures.map.nodes as any[]).filter((node) => node.kb_id === kbId);
+  const fixtureIds = new Set(fixtureNodes.map((node) => node.id));
+  return [
+    ...fixtureNodes.map(mapNodeOut),
+    ...[...mapNodeOverrides.values()].filter(
+      (node) => node.kb_id === kbId && !fixtureIds.has(node.id),
+    ),
+  ].filter((node) => !mapDeletedNodeIds.has(node.id));
+};
+
+const mapEdgesFor = (kbId: string) => {
+  loadMapNodeOverrides();
+  const nodeIds = new Set(mapNodesFor(kbId).map((node) => node.id));
+  const fixtureEdges = kbId === fixtures.kb.kb.id ? (fixtures.map.edges as any[]) : [];
+  return [...fixtureEdges, ...[...mapEdgeAdditions.values()].filter((edge) => edge.kb_id === kbId)]
+    .filter(
+      (edge) => !mapDeletedEdgeIds.has(edge.id) && nodeIds.has(edge.src) && nodeIds.has(edge.dst),
+    )
+    .map(({ kb_id: _kbId, ...edge }) => edge);
+};
+
+const findMapNode = (nodeId: string) => {
+  loadMapNodeOverrides();
+  if (mapDeletedNodeIds.has(nodeId)) return undefined;
+  const fixtureNode = (fixtures.map.nodes as any[]).find((node) => node.id === nodeId);
+  return fixtureNode ? mapNodeOut(fixtureNode) : mapNodeOverrides.get(nodeId);
+};
+
+const findMapEdge = (edgeId: string) => {
+  loadMapNodeOverrides();
+  if (mapDeletedEdgeIds.has(edgeId)) return undefined;
+  const fixtureEdge = (fixtures.map.edges as any[]).find((edge) => edge.id === edgeId);
+  if (fixtureEdge) return { ...fixtureEdge, kb_id: fixtures.kb.kb.id };
+  return mapEdgeAdditions.get(edgeId);
 };
 
 export const handlers = [
@@ -269,24 +340,48 @@ export const handlers = [
   }),
 
   http.get(`${BASE}/kbs/:id/map`, ({ params }) => {
-    if (params.id !== fixtures.kb.kb.id) return HttpResponse.json({ nodes: [], edges: [] });
+    const kbId = String(params.id);
     return HttpResponse.json({
-      ...fixtures.map,
-      nodes: (fixtures.map.nodes as any[]).map(mapNodeOut),
+      nodes: mapNodesFor(kbId),
+      edges: mapEdgesFor(kbId),
     });
+  }),
+
+  http.post(`${BASE}/map/nodes`, async ({ request }) => {
+    const user = userFromAuth(request);
+    if (!user) return err(401, 'AUTH_REQUIRED', '未登录');
+
+    const body = (await request.json()) as any;
+    const role = roleOf(body.kb_id, user.id);
+    if (role !== 'owner' && role !== 'editor') return err(403, 'ROLE_REQUIRED', '需要 Editor');
+
+    const node = {
+      id: uid(),
+      kb_id: body.kb_id,
+      version: 1,
+      title: body.title,
+      summary_md: body.summary_md ?? '',
+      node_type: body.node_type ?? 'concept',
+      chunk_refs: body.chunk_refs ?? [],
+      image_refs: body.image_refs ?? [],
+      meta: body.meta ?? { created_by: 'user', qa_thread_id: null },
+    };
+    mapNodeOverrides.set(node.id, node);
+    mapDeletedNodeIds.delete(node.id);
+    persistMapNodeOverrides();
+    return HttpResponse.json(node, { status: 201 });
   }),
 
   http.patch(`${BASE}/map/nodes/:id`, async ({ request, params }) => {
     const user = userFromAuth(request);
     if (!user) return err(401, 'AUTH_REQUIRED', '未登录');
 
-    const baseNode = (fixtures.map.nodes as any[]).find((node) => node.id === params.id);
-    if (!baseNode) return err(404, 'NODE_NOT_FOUND', '节点不存在');
+    const currentNode = findMapNode(String(params.id));
+    if (!currentNode) return err(404, 'NODE_NOT_FOUND', '节点不存在');
 
-    const role = roleOf(baseNode.kb_id, user.id);
+    const role = roleOf(currentNode.kb_id, user.id);
     if (role !== 'owner' && role !== 'editor') return err(403, 'ROLE_REQUIRED', '需要 Editor');
 
-    const currentNode = mapNodeOut(baseNode);
     const body = (await request.json()) as any;
     if (body.version !== currentNode.version) {
       return HttpResponse.json(
@@ -314,8 +409,76 @@ export const handlers = [
     return HttpResponse.json(nextNode);
   }),
 
+  http.delete(`${BASE}/map/nodes/:id`, ({ request, params }) => {
+    const user = userFromAuth(request);
+    if (!user) return err(401, 'AUTH_REQUIRED', '未登录');
+
+    const node = findMapNode(String(params.id));
+    if (!node) return err(404, 'NODE_NOT_FOUND', '节点不存在');
+    const role = roleOf(node.kb_id, user.id);
+    if (role !== 'owner' && role !== 'editor') return err(403, 'ROLE_REQUIRED', '需要 Editor');
+
+    mapDeletedNodeIds.add(node.id);
+    for (const [edgeId, edge] of mapEdgeAdditions) {
+      if (edge.src === node.id || edge.dst === node.id) mapEdgeAdditions.delete(edgeId);
+    }
+    persistMapNodeOverrides();
+    return new HttpResponse(null, { status: 204 });
+  }),
+
+  http.post(`${BASE}/map/edges`, async ({ request }) => {
+    const user = userFromAuth(request);
+    if (!user) return err(401, 'AUTH_REQUIRED', '未登录');
+
+    const body = (await request.json()) as any;
+    const role = roleOf(body.kb_id, user.id);
+    if (role !== 'owner' && role !== 'editor') return err(403, 'ROLE_REQUIRED', '需要 Editor');
+    if (!findMapNode(body.src) || !findMapNode(body.dst)) {
+      return err(404, 'NODE_NOT_FOUND', '边的端点节点不存在');
+    }
+    if (
+      mapEdgesFor(body.kb_id).some(
+        (edge) =>
+          edge.src === body.src &&
+          edge.dst === body.dst &&
+          edge.relation === (body.relation ?? 'contains'),
+      )
+    ) {
+      return err(409, 'EDGE_ALREADY_EXISTS', '关系已存在');
+    }
+
+    const edge = {
+      id: uid(),
+      kb_id: body.kb_id,
+      src: body.src,
+      dst: body.dst,
+      relation: body.relation ?? 'contains',
+    };
+    mapEdgeAdditions.set(edge.id, edge);
+    persistMapNodeOverrides();
+    return HttpResponse.json(
+      { id: edge.id, src: edge.src, dst: edge.dst, relation: edge.relation },
+      { status: 201 },
+    );
+  }),
+
+  http.delete(`${BASE}/map/edges/:id`, ({ request, params }) => {
+    const user = userFromAuth(request);
+    if (!user) return err(401, 'AUTH_REQUIRED', '未登录');
+
+    const edge = findMapEdge(String(params.id));
+    if (!edge) return err(404, 'EDGE_NOT_FOUND', '关系不存在');
+    const role = roleOf(edge.kb_id, user.id);
+    if (role !== 'owner' && role !== 'editor') return err(403, 'ROLE_REQUIRED', '需要 Editor');
+
+    if (mapEdgeAdditions.has(edge.id)) mapEdgeAdditions.delete(edge.id);
+    else mapDeletedEdgeIds.add(edge.id);
+    persistMapNodeOverrides();
+    return new HttpResponse(null, { status: 204 });
+  }),
+
   http.get(`${BASE}/map/nodes/:id/sources`, ({ params }) => {
-    const node = (fixtures.map.nodes as any[]).find((n) => n.id === params.id);
+    const node = findMapNode(String(params.id));
     const anchors: any[] = [];
     node?.chunk_refs?.forEach((cid: string) => {
       const c = fixtures.chunks.find((x: any) => x.id === cid);

@@ -67,6 +67,7 @@ export function createOverviewFlowNode(
     id: MINDMAP_OVERVIEW_NODE_ID,
     type: 'mindMap',
     draggable: false,
+    connectable: false,
     position: { x: 0, y: 0 },
     data: {
       mapNode: {
@@ -100,6 +101,8 @@ export function createOverviewFlowEdges(chapters: MapNode[]): MindMapFlowEdge[] 
       source: mapEdge.src,
       target: mapEdge.dst,
       type: 'smoothstep',
+      selectable: false,
+      deletable: false,
       markerEnd: { type: MarkerType.ArrowClosed },
       data: { mapEdge },
     };
@@ -135,6 +138,7 @@ export function toFlowEdges(edges: MapEdge[]): MindMapFlowEdge[] {
     source: mapEdge.src,
     target: mapEdge.dst,
     type: 'smoothstep',
+    interactionWidth: 24,
     markerEnd: { type: MarkerType.ArrowClosed },
     data: { mapEdge },
   }));

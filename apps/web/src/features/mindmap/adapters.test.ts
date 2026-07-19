@@ -3,7 +3,12 @@ import { describe, expect, it, vi } from 'vitest';
 
 import type { MapEdge, MapNode } from '@/shared/api/types';
 
-import { toFlowEdges, toFlowNodes } from './adapters';
+import {
+  createOverviewFlowEdges,
+  createOverviewFlowNode,
+  toFlowEdges,
+  toFlowNodes,
+} from './adapters';
 
 function mapNode(id: string): MapNode {
   return {
@@ -61,5 +66,15 @@ describe('mindmap adapters', () => {
     const [result] = toFlowNodes([node]);
 
     expect(result.position).toEqual({ x: 720, y: 360 });
+  });
+
+  it('总览节点和虚拟边不可参与手动连线或删除', () => {
+    const chapter = { ...mapNode('chapter'), node_type: 'chapter' };
+    const overview = createOverviewFlowNode('kb-1', '操作系统', 1, 2);
+    const [overviewEdge] = createOverviewFlowEdges([chapter]);
+
+    expect(overview.connectable).toBe(false);
+    expect(overviewEdge.selectable).toBe(false);
+    expect(overviewEdge.deletable).toBe(false);
   });
 });

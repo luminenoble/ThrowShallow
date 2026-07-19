@@ -19,7 +19,7 @@ function plainSummary(summaryMd: string): string {
 }
 
 /** React Flow 自定义节点：展示类型、标题、摘要与溯源入口。 */
-export function MindMapNode({ data, selected }: NodeProps<MindMapFlowNode>) {
+export function MindMapNode({ data, selected, isConnectable }: NodeProps<MindMapFlowNode>) {
   const { token } = theme.useToken();
   const { mapNode, focused, saving, onSourceJump } = data;
   const typeColor = NODE_TYPE_COLORS[mapNode.node_type] ?? token.colorPrimary;
@@ -143,7 +143,14 @@ export function MindMapNode({ data, selected }: NodeProps<MindMapFlowNode>) {
         id="target"
         type="target"
         position={targetPosition}
-        style={{ background: typeColor }}
+        isConnectable={isConnectable}
+        style={{
+          width: 9,
+          height: 9,
+          background: typeColor,
+          borderColor: token.colorBgContainer,
+          opacity: isConnectable ? 1 : 0.55,
+        }}
       />
 
       <Space direction="vertical" size={6} style={{ width: '100%' }}>
@@ -207,7 +214,14 @@ export function MindMapNode({ data, selected }: NodeProps<MindMapFlowNode>) {
         id="source"
         type="source"
         position={sourcePosition}
-        style={{ background: typeColor }}
+        isConnectable={isConnectable}
+        style={{
+          width: 9,
+          height: 9,
+          background: typeColor,
+          borderColor: token.colorBgContainer,
+          opacity: isConnectable ? 1 : 0.55,
+        }}
       />
     </div>
   );
