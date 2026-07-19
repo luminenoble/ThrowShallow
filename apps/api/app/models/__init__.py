@@ -2,6 +2,7 @@
 
 from app.models.document import (
     Chunk,
+    ChunkTreeNode,
     Document,
     ExamQuestion,
     GateDecision,
@@ -24,6 +25,7 @@ __all__ = [
     "Chunk",
     "ImageAsset",
     "ExamQuestion",
+    "ChunkTreeNode",
     "IngestStageRecord",
     "GateDecision",
     "ApiUsage",

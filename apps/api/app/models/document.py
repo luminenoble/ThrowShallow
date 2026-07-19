@@ -81,6 +81,33 @@ class ExamQuestion(Base, TimestampMixin):
     chunk_refs: Mapped[list] = mapped_column(JSON, default=list)
 
 
+class ChunkTreeNode(Base, TimestampMixin):
+    """文档逻辑树（EXT 私有检索索引）：doc → section* → leaf，chunk 仅挂在 leaf。
+
+    与 MAP 思维导图部分独立——树是摄取期自动构建的客观文档结构，用户不编辑；
+    检索先在 section 摘要上定位子树，再到叶内 chunk 细读（coarse-to-fine）。
+    """
+
+    __tablename__ = "chunk_tree_nodes"
+
+    id: Mapped[str] = mapped_column(String, primary_key=True, default=new_uuid)
+    kb_id: Mapped[str] = mapped_column(ForeignKey("knowledge_bases.id"), index=True)
+    doc_id: Mapped[str] = mapped_column(ForeignKey("documents.id"), index=True)
+    parent_id: Mapped[str | None] = mapped_column(
+        ForeignKey("chunk_tree_nodes.id"), nullable=True, index=True
+    )
+    seq: Mapped[int] = mapped_column(Integer, default=0)  # 兄弟排序
+    level: Mapped[str] = mapped_column(String)  # doc | section | leaf
+    title: Mapped[str] = mapped_column(String, default="")
+    summary_md: Mapped[str] = mapped_column(Text, default="")
+    page_start: Mapped[int] = mapped_column(Integer, default=0)
+    page_end: Mapped[int] = mapped_column(Integer, default=0)
+    chunk_refs: Mapped[list] = mapped_column(JSON, default=list)  # 仅 leaf 非空
+    embedding: Mapped[list[float] | None] = mapped_column(
+        Vector(_EMBED_DIM).with_variant(JSON(), "sqlite"), nullable=True
+    )
+
+
 class IngestStageRecord(Base, TimestampMixin):
     """摄取管线 stage 完成状态（doc_id + stage 幂等标记，失败可断点重跑）。"""
 
