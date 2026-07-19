@@ -2,7 +2,13 @@ import { describe, expect, it } from 'vitest';
 
 import type { MapEdge, MapNode } from '@/shared/api/types';
 
-import { toFlowEdges, toFlowNodes } from './adapters';
+import {
+  MINDMAP_OVERVIEW_NODE_ID,
+  createOverviewFlowEdges,
+  createOverviewFlowNode,
+  toFlowEdges,
+  toFlowNodes,
+} from './adapters';
 import { layoutMindMap } from './layout';
 
 function mapNode(id: string): MapNode {
@@ -51,5 +57,63 @@ describe('layoutMindMap', () => {
     expect(result).toHaveLength(1);
     expect(Number.isFinite(result[0].position.x)).toBe(true);
     expect(Number.isFinite(result[0].position.y)).toBe(true);
+  });
+
+  it('packs independent subgraphs into separate regions', async () => {
+    const nodes = toFlowNodes([
+      mapNode('chapter-a'),
+      mapNode('concept-a'),
+      mapNode('chapter-b'),
+      mapNode('concept-b'),
+    ]);
+    const edges = toFlowEdges([
+      mapEdge('edge-a', 'chapter-a', 'concept-a'),
+      mapEdge('edge-b', 'chapter-b', 'concept-b'),
+    ]);
+
+    const result = await layoutMindMap(nodes, edges);
+    const byId = new Map(result.map((node) => [node.id, node]));
+
+    expect(byId.get('chapter-a')!.position.x).not.toBeCloseTo(byId.get('chapter-b')!.position.x);
+    expect(byId.get('chapter-a')!.position.x).toBeLessThan(byId.get('concept-a')!.position.x);
+    expect(byId.get('chapter-b')!.position.x).toBeLessThan(byId.get('concept-b')!.position.x);
+  });
+
+  it('places independent chapters on both sides of the overview node', async () => {
+    const sourceNodes = [
+      mapNode('chapter-a'),
+      mapNode('concept-a'),
+      mapNode('chapter-b'),
+      mapNode('concept-b'),
+    ];
+    const nodes = [createOverviewFlowNode('kb-1', '知识库总览', 2, 4), ...toFlowNodes(sourceNodes)];
+    const edges = [
+      ...createOverviewFlowEdges([sourceNodes[0], sourceNodes[2]]),
+      ...toFlowEdges([
+        mapEdge('edge-a', 'chapter-a', 'concept-a'),
+        mapEdge('edge-b', 'chapter-b', 'concept-b'),
+      ]),
+    ];
+
+    const result = await layoutMindMap(nodes, edges);
+    const byId = new Map(result.map((node) => [node.id, node]));
+    const overviewX = byId.get(MINDMAP_OVERVIEW_NODE_ID)!.position.x;
+
+    expect(byId.get('chapter-a')!.position.x).toBeLessThan(overviewX);
+    expect(byId.get('chapter-b')!.position.x).toBeGreaterThan(overviewX);
+    expect(byId.get('chapter-a')!.data.branchDirection).toBe('LEFT');
+    expect(byId.get('chapter-b')!.data.branchDirection).toBe('RIGHT');
+  });
+
+  it('preserves a valid position saved in node meta', async () => {
+    const pinnedNode = mapNode('pinned');
+    pinnedNode.meta.position = { x: 880, y: 420 };
+    const nodes = toFlowNodes([pinnedNode, mapNode('child')]);
+    const edges = toFlowEdges([mapEdge('edge', 'pinned', 'child')]);
+
+    const result = await layoutMindMap(nodes, edges);
+    const pinnedResult = result.find((node) => node.id === 'pinned');
+
+    expect(pinnedResult?.position).toEqual({ x: 880, y: 420 });
   });
 });
