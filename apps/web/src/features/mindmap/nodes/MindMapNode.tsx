@@ -4,7 +4,7 @@ import { Button, Space, Tag, Typography, theme } from 'antd';
 
 import { NODE_TYPE_COLORS, NODE_TYPE_LABELS } from '@/shared/theme';
 
-import type { MindMapFlowNode } from '../adapters';
+import { MINDMAP_NODE_HEIGHT, MINDMAP_NODE_WIDTH, type MindMapFlowNode } from '../adapters';
 
 const { Paragraph, Text } = Typography;
 
@@ -24,8 +24,8 @@ export function MindMapNode({ data, selected }: NodeProps<MindMapFlowNode>) {
     <div
       aria-current={focused ? 'true' : undefined}
       style={{
-        width: 240,
-        minHeight: 132,
+        width: MINDMAP_NODE_WIDTH,
+        minHeight: MINDMAP_NODE_HEIGHT,
         padding: token.paddingSM,
         background: token.colorBgContainer,
         border: `${highlighted ? 2 : 1}px solid ${highlighted ? token.colorPrimary : token.colorBorderSecondary}`,

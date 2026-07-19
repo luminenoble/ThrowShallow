@@ -18,9 +18,16 @@ import { EmptyState, LoadingState } from '@/shared/components';
 import { useApiClient } from '@/shared/hooks';
 
 import { toFlowEdges, toFlowNodes, type MindMapFlowEdge, type MindMapFlowNode } from './adapters';
+import { layoutMindMap } from './layout';
 import { MindMapNode } from './nodes/MindMapNode';
 
 const nodeTypes = { mindMap: MindMapNode } satisfies NodeTypes;
+
+interface LayoutState {
+  graphKey: string;
+  nodes: MindMapFlowNode[];
+  ready: boolean;
+}
 
 export interface MindMapCanvasProps {
   kbId: string;
@@ -42,6 +49,11 @@ export function MindMapCanvas({
     MindMapFlowNode,
     MindMapFlowEdge
   > | null>(null);
+  const [layoutState, setLayoutState] = useState<LayoutState>({
+    graphKey: '',
+    nodes: [],
+    ready: false,
+  });
   const { data, isLoading } = useQuery({
     queryKey: ['map', kbId],
     queryFn: () => client.request<MapGraph>(`/kbs/${kbId}/map`),
@@ -57,20 +69,62 @@ export function MindMapCanvas({
     [client, onSourceJump],
   );
 
+  const layoutInputNodes = useMemo(() => toFlowNodes(data?.nodes ?? []), [data?.nodes]);
+  const flowEdges = useMemo(() => toFlowEdges(data?.edges ?? []), [data?.edges]);
+  const graphKey = useMemo(
+    () =>
+      `${layoutInputNodes.map((node) => node.id).join('|')}::${flowEdges
+        .map((edge) => `${edge.source}>${edge.target}`)
+        .join('|')}`,
+    [flowEdges, layoutInputNodes],
+  );
+  const positionedNodes = layoutState.graphKey === graphKey ? layoutState.nodes : layoutInputNodes;
   const flowNodes = useMemo(
     () =>
-      toFlowNodes(data?.nodes ?? [], {
-        focusNodeId,
-        onSourceJump: (node) => void jumpSource(node),
-      }),
-    [data?.nodes, focusNodeId, jumpSource],
+      positionedNodes.map((node) => ({
+        ...node,
+        data: {
+          ...node.data,
+          focused: node.id === focusNodeId,
+          onSourceJump: (mapNode: MapNode) => void jumpSource(mapNode),
+        },
+      })),
+    [focusNodeId, jumpSource, positionedNodes],
   );
-  const flowEdges = useMemo(() => toFlowEdges(data?.edges ?? []), [data?.edges]);
+  const layoutReady = layoutState.graphKey === graphKey && layoutState.ready;
 
   const handleNodeClick: NodeMouseHandler<MindMapFlowNode> = useCallback(
     (_event, node) => onNodeSelect?.(node.data.mapNode),
     [onNodeSelect],
   );
+
+  useEffect(() => {
+    let cancelled = false;
+    setLayoutState({ graphKey, nodes: layoutInputNodes, ready: layoutInputNodes.length === 0 });
+
+    if (layoutInputNodes.length === 0) return () => undefined;
+
+    void layoutMindMap(layoutInputNodes, flowEdges)
+      .then((nodes) => {
+        if (!cancelled) setLayoutState({ graphKey, nodes, ready: true });
+      })
+      .catch(() => {
+        if (!cancelled) setLayoutState({ graphKey, nodes: layoutInputNodes, ready: true });
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [flowEdges, graphKey, layoutInputNodes]);
+
+  useEffect(() => {
+    if (!flowInstance || !layoutReady || focusNodeId || flowNodes.length === 0) return;
+
+    const frame = requestAnimationFrame(() => {
+      void flowInstance.fitView({ padding: 0.15, maxZoom: 1, duration: 300 });
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [flowInstance, flowNodes.length, focusNodeId, layoutReady]);
 
   useEffect(() => {
     if (!flowInstance || !focusNodeId || !flowNodes.some((node) => node.id === focusNodeId)) return;

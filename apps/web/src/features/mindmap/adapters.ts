@@ -2,8 +2,8 @@ import { MarkerType, type Edge, type Node } from '@xyflow/react';
 
 import type { MapEdge, MapNode } from '@/shared/api/types';
 
-const NODE_WIDTH = 240;
-const NODE_HEIGHT = 132;
+export const MINDMAP_NODE_WIDTH = 240;
+export const MINDMAP_NODE_HEIGHT = 156;
 const HORIZONTAL_GAP = 72;
 const VERTICAL_GAP = 48;
 
@@ -23,7 +23,7 @@ export interface FlowNodeOptions {
 
 /**
  * 将接口节点转换为 React Flow 节点。
- * 首版使用确定性网格坐标，后续由 layout.ts 的 ELK 结果替换 position。
+ * 确定性网格坐标既用于 ELK 运行前的即时渲染，也用于布局失败时回退。
  */
 export function toFlowNodes(nodes: MapNode[], options: FlowNodeOptions = {}): MindMapFlowNode[] {
   const columns = Math.max(1, Math.ceil(Math.sqrt(nodes.length * 1.6)));
@@ -32,8 +32,8 @@ export function toFlowNodes(nodes: MapNode[], options: FlowNodeOptions = {}): Mi
     id: mapNode.id,
     type: 'mindMap',
     position: {
-      x: (index % columns) * (NODE_WIDTH + HORIZONTAL_GAP),
-      y: Math.floor(index / columns) * (NODE_HEIGHT + VERTICAL_GAP),
+      x: (index % columns) * (MINDMAP_NODE_WIDTH + HORIZONTAL_GAP),
+      y: Math.floor(index / columns) * (MINDMAP_NODE_HEIGHT + VERTICAL_GAP),
     },
     data: {
       mapNode,
