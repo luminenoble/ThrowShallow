@@ -1,15 +1,62 @@
+import { InfoCircleOutlined, MenuUnfoldOutlined, MessageOutlined } from '@ant-design/icons';
 import { useQuery } from '@tanstack/react-query';
-import { Layout, Segmented, Space, Typography } from 'antd';
+import { Button, Drawer, Layout, Segmented, Tag, Typography } from 'antd';
 import { useState } from 'react';
 import { useParams, useSearchParams } from 'react-router-dom';
 
 import type { MapGraph, MapNode, SourceAnchor } from '@/shared/api/types';
 import { EmptyState, SourceViewer } from '@/shared/components';
-import { useApiClient } from '@/shared/hooks';
+import { useApiClient, useMediaQuery } from '@/shared/hooks';
+import { NODE_TYPE_COLORS, NODE_TYPE_LABELS, NODE_TYPE_SURFACES } from '@/shared/theme';
 import { MindMapCanvas } from '@/features/mindmap/MindMapCanvas';
 import { QaPanel } from '@/features/qa/QaPanel';
 
 const { Sider, Content } = Layout;
+
+function ChapterNavigation({
+  nodes,
+  selectedId,
+  onSelect,
+}: {
+  nodes: MapNode[];
+  selectedId?: string;
+  onSelect: (nodeId: string) => void;
+}) {
+  return (
+    <div className="ra-chapter-panel">
+      <div className="ra-panel-heading">
+        <div>
+          <span className="ra-panel-eyebrow">OUTLINE</span>
+          <Typography.Text strong>课程章节</Typography.Text>
+          <Typography.Text type="secondary" className="ra-panel-caption">
+            快速定位知识脉络
+          </Typography.Text>
+        </div>
+        <Tag className="ra-panel-count" bordered={false}>
+          {nodes.length}
+        </Tag>
+      </div>
+      {nodes.length === 0 ? (
+        <EmptyState description="暂无章节节点" />
+      ) : (
+        <nav className="ra-chapter-list" aria-label="课程章节">
+          {nodes.map((node, index) => (
+            <Button
+              key={node.id}
+              type="text"
+              block
+              className={node.id === selectedId ? 'ra-chapter-item is-active' : 'ra-chapter-item'}
+              onClick={() => onSelect(node.id)}
+            >
+              <span className="ra-chapter-index">{String(index + 1).padStart(2, '0')}</span>
+              <span className="ra-chapter-title">{node.title}</span>
+            </Button>
+          ))}
+        </nav>
+      )}
+    </div>
+  );
+}
 
 function NodeDetail({
   kbId,
@@ -18,7 +65,7 @@ function NodeDetail({
 }: {
   kbId: string;
   nodeId?: string;
-  onSourceJump: (a: SourceAnchor) => void;
+  onSourceJump: (anchor: SourceAnchor) => void;
 }) {
   const client = useApiClient();
   const graph = useQuery({
@@ -30,19 +77,41 @@ function NodeDetail({
     enabled: Boolean(nodeId),
     queryFn: () => client.request<{ anchors: SourceAnchor[] }>(`/map/nodes/${nodeId}/sources`),
   });
-  const node: MapNode | undefined = graph.data?.nodes.find((n) => n.id === nodeId);
+  const node = graph.data?.nodes.find((item) => item.id === nodeId);
 
-  if (!nodeId || !node) return <EmptyState description="点击左侧或画布节点查看详情" />;
+  if (!nodeId || !node) return <EmptyState description="选择节点后查看知识详情" />;
   return (
-    <div style={{ padding: 12 }}>
-      <Typography.Title level={5}>{node.title}</Typography.Title>
-      <Typography.Paragraph style={{ whiteSpace: 'pre-wrap' }}>{node.summary_md}</Typography.Paragraph>
-      <Typography.Text type="secondary">溯源</Typography.Text>
-      <div>
-        {(sources.data?.anchors ?? []).map((a, i) => (
-          <a key={i} style={{ display: 'block' }} onClick={() => onSourceJump(a)}>
-            第 {a.page_no} 页{a.quote ? ` · ${a.quote}` : ''} ↧
-          </a>
+    <div className="ra-node-detail">
+      <Tag
+        className="ra-node-type-tag"
+        bordered={false}
+        style={{
+          color: NODE_TYPE_COLORS[node.node_type],
+          background: NODE_TYPE_SURFACES[node.node_type],
+        }}
+      >
+        {NODE_TYPE_LABELS[node.node_type]}
+      </Tag>
+      <Typography.Title level={4}>{node.title}</Typography.Title>
+      <Typography.Paragraph className="ra-node-summary">{node.summary_md}</Typography.Paragraph>
+      <div className="ra-detail-section-title">
+        <Typography.Text strong>原文溯源</Typography.Text>
+        <Typography.Text type="secondary">{sources.data?.anchors.length ?? 0} 处</Typography.Text>
+      </div>
+      <div className="ra-source-list">
+        {(sources.data?.anchors ?? []).map((anchor, index) => (
+          <Button
+            key={`${anchor.doc_id}-${anchor.page_no}-${index}`}
+            type="text"
+            block
+            className="ra-source-item"
+            onClick={() => onSourceJump(anchor)}
+          >
+            <span>第 {anchor.page_no} 页</span>
+            <Typography.Text type="secondary" ellipsis>
+              {anchor.quote || '查看对应原文'}
+            </Typography.Text>
+          </Button>
         ))}
       </div>
     </div>
@@ -52,86 +121,155 @@ function NodeDetail({
 export function MapWorkspace() {
   const { id = '' } = useParams();
   const client = useApiClient();
-  const [sp, setSp] = useSearchParams();
-  const nodeId = sp.get('node') ?? undefined;
-  const panel = sp.get('panel') ?? 'detail';
-  const viewer = sp.get('viewer');
+  const [searchParams, setSearchParams] = useSearchParams();
+  const isDesktop = useMediaQuery('(min-width: 1280px)');
+  const nodeId = searchParams.get('node') ?? undefined;
+  const panel = searchParams.get('panel') === 'qa' ? 'qa' : 'detail';
+  const viewer = searchParams.get('viewer');
   const [anchor, setAnchor] = useState<SourceAnchor | null>(null);
+  const [chaptersOpen, setChaptersOpen] = useState(false);
+  const [contextOpen, setContextOpen] = useState(false);
 
-  const patch = (kv: Record<string, string | undefined>) => {
-    const next = new URLSearchParams(sp);
-    for (const [k, v] of Object.entries(kv)) {
-      if (v === undefined) next.delete(k);
-      else next.set(k, v);
+  const patch = (values: Record<string, string | undefined>) => {
+    const next = new URLSearchParams(searchParams);
+    for (const [key, value] of Object.entries(values)) {
+      if (value === undefined) next.delete(key);
+      else next.set(key, value);
     }
-    setSp(next);
+    setSearchParams(next);
   };
 
-  const openViewer = (a: SourceAnchor) => {
-    setAnchor(a);
-    patch({ viewer: `${a.doc_id}:${a.page_no}` });
+  const openViewer = (source: SourceAnchor) => {
+    setAnchor(source);
+    patch({ viewer: `${source.doc_id}:${source.page_no}` });
   };
 
-  const chapters = useQuery({
+  const selectNode = (selectedNodeId: string) => {
+    patch({ node: selectedNodeId, panel: 'detail' });
+    if (!isDesktop) setContextOpen(true);
+  };
+
+  const graph = useQuery({
     queryKey: ['map', id],
     queryFn: () => client.request<MapGraph>(`/kbs/${id}/map`),
   });
-  const chapterNodes = chapters.data?.nodes.filter((n) => n.node_type === 'chapter') ?? [];
+  const chapterNodes = graph.data?.nodes.filter((node) => node.node_type === 'chapter') ?? [];
 
-  return (
-    <Layout style={{ height: 'calc(100vh - 64px)' }}>
-      <Sider width={220} theme="light" style={{ overflow: 'auto', borderRight: '1px solid #f0f0f0' }}>
-        <div style={{ padding: 12 }}>
-          <Typography.Text strong>章节</Typography.Text>
-          <div style={{ marginTop: 8 }}>
-            {chapterNodes.map((c) => (
-              <a
-                key={c.id}
-                style={{ display: 'block', padding: '4px 0', fontWeight: c.id === nodeId ? 600 : 400 }}
-                onClick={() => patch({ node: c.id, panel: 'detail' })}
-              >
-                {c.title}
-              </a>
-            ))}
-          </div>
+  const chapterPanel = (
+    <ChapterNavigation
+      nodes={chapterNodes}
+      selectedId={nodeId}
+      onSelect={(selectedNodeId) => {
+        selectNode(selectedNodeId);
+        setChaptersOpen(false);
+      }}
+    />
+  );
+
+  const contextPanel = (
+    <div className="ra-context-panel">
+      <div className="ra-context-switcher">
+        <div className="ra-context-heading">
+          <span className="ra-panel-eyebrow">INSPECTOR</span>
+          <Typography.Text strong>知识上下文</Typography.Text>
         </div>
-      </Sider>
-
-      <Content style={{ overflow: 'hidden' }}>
-        <MindMapCanvas
-          kbId={id}
-          focusNodeId={nodeId}
-          onNodeSelect={(n) => patch({ node: n.id, panel: 'detail' })}
-          onSourceJump={openViewer}
+        <Segmented
+          block
+          value={panel}
+          onChange={(value) => patch({ panel: String(value) })}
+          options={[
+            { label: '节点详情', value: 'detail', icon: <InfoCircleOutlined /> },
+            { label: 'AI 问答', value: 'qa', icon: <MessageOutlined /> },
+          ]}
         />
-      </Content>
-
-      <Sider width={380} theme="light" style={{ overflow: 'auto', borderLeft: '1px solid #f0f0f0' }}>
-        <div style={{ padding: 12, borderBottom: '1px solid #f0f0f0' }}>
-          <Space>
-            <Segmented
-              value={panel}
-              onChange={(v) => patch({ panel: String(v) })}
-              options={[
-                { label: '节点详情', value: 'detail' },
-                { label: '问答', value: 'qa' },
-              ]}
-            />
-          </Space>
-        </div>
+      </div>
+      <div className="ra-context-content">
         {panel === 'qa' ? (
           <QaPanel
             kbId={id}
-            onCitationClick={(nid, a) => {
-              patch({ node: nid, panel: 'detail' });
-              if (a) openViewer(a);
+            onCitationClick={(citationNodeId, source) => {
+              patch({ node: citationNodeId, panel: 'detail' });
+              if (source) openViewer(source);
             }}
-            onAdopted={(nid) => patch({ node: nid })}
+            onAdopted={(adoptedNodeId) => patch({ node: adoptedNodeId })}
           />
         ) : (
           <NodeDetail kbId={id} nodeId={nodeId} onSourceJump={openViewer} />
         )}
-      </Sider>
+      </div>
+    </div>
+  );
+
+  return (
+    <Layout className="ra-map-workspace">
+      {isDesktop && (
+        <Sider width={240} theme="light" className="ra-workspace-sider ra-workspace-sider-left">
+          {chapterPanel}
+        </Sider>
+      )}
+
+      <Content className="ra-canvas-stage">
+        {!isDesktop && (
+          <div className="ra-workspace-toolbar">
+            <Button
+              className="ra-floating-tool"
+              icon={<MenuUnfoldOutlined />}
+              onClick={() => setChaptersOpen(true)}
+            >
+              章节
+            </Button>
+            <Button
+              className="ra-floating-tool ra-floating-tool-primary"
+              icon={panel === 'qa' ? <MessageOutlined /> : <InfoCircleOutlined />}
+              onClick={() => setContextOpen(true)}
+            >
+              {panel === 'qa' ? 'AI 问答' : '节点详情'}
+            </Button>
+          </div>
+        )}
+        <MindMapCanvas
+          kbId={id}
+          focusNodeId={nodeId}
+          onNodeSelect={(node) => selectNode(node.id)}
+          onSourceJump={openViewer}
+        />
+        <div className="ra-canvas-status" aria-label="导图状态">
+          <span className="ra-canvas-status-dot" />
+          <span>{graph.data?.nodes.length ?? 0} 个节点</span>
+          <span className="ra-canvas-status-divider" />
+          <span>知识白板</span>
+        </div>
+      </Content>
+
+      {isDesktop && (
+        <Sider width={380} theme="light" className="ra-workspace-sider ra-workspace-sider-right">
+          {contextPanel}
+        </Sider>
+      )}
+
+      <Drawer
+        className="ra-workspace-drawer"
+        title="课程章节"
+        placement="left"
+        width="min(86vw, 320px)"
+        open={!isDesktop && chaptersOpen}
+        onClose={() => setChaptersOpen(false)}
+        styles={{ body: { padding: 0 } }}
+      >
+        {chapterPanel}
+      </Drawer>
+
+      <Drawer
+        className="ra-workspace-drawer"
+        title={panel === 'qa' ? 'AI 图谱问答' : '节点详情'}
+        placement="right"
+        width="min(92vw, 420px)"
+        open={!isDesktop && contextOpen}
+        onClose={() => setContextOpen(false)}
+        styles={{ body: { padding: 0 } }}
+      >
+        {contextPanel}
+      </Drawer>
 
       {viewer && (
         <SourceViewer
