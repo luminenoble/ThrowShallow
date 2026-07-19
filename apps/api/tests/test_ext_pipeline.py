@@ -143,7 +143,7 @@ async def test_pipeline_idempotent_rerun(client, demo, ai_mock):
                 .where(IngestStageRecord.doc_id == doc_id, IngestStageRecord.status == "done")
             )
         ).scalar()
-        assert stages == 6
+        assert stages == 8
 
 
 async def test_exam_doc_triggers_extraction(client, demo, ai_mock):

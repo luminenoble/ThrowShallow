@@ -65,9 +65,42 @@ def _mock_chunks(text: str) -> dict:
     }
 
 
+def _mock_outline(text: str) -> dict:
+    """按输入页码对半切成两章（单页文档一章），页区间连续覆盖。"""
+    pages = sorted({int(m) for m in re.findall(r"【P(\d+)】", text)}) or [1]
+    if len(pages) == 1:
+        only = pages[0]
+        sections = [
+            {"title": "第一章（mock）", "page_start": only, "page_end": only, "children": []}
+        ]
+    else:
+        mid = len(pages) // 2
+        sections = [
+            {
+                "title": "第一章（mock）",
+                "page_start": pages[0],
+                "page_end": pages[mid - 1],
+                "children": [],
+            },
+            {
+                "title": "第二章（mock）",
+                "page_start": pages[mid],
+                "page_end": pages[-1],
+                "children": [],
+            },
+        ]
+    return {"title": "文档大纲（mock）", "sections": sections}
+
+
 def chat_side_effect(request: Request) -> Response:
     body = json.loads(request.content.decode())
     text = _all_text(body.get("messages", []))
+    if "章节大纲" in text:
+        return Response(
+            200, json=chat_payload(json.dumps(_mock_outline(text), ensure_ascii=False))
+        )
+    if "层级摘要" in text:
+        return Response(200, json=chat_payload("层级摘要正文（mock）"))
     if "语义切块" in text:
         return Response(200, json=chat_payload(json.dumps(_mock_chunks(text), ensure_ascii=False)))
     if "试题抽取" in text:
