@@ -207,8 +207,14 @@ export function SettingsPage() {
   }
 
   return (
-    <div style={{ maxWidth: 920, margin: '0 auto', padding: 24 }}>
-      <Typography.Title level={3}>知识库设置</Typography.Title>
+    <div className="ra-settings-page">
+      <div className="ra-settings-heading">
+        <span className="ra-eyebrow">WORKSPACE SETTINGS</span>
+        <Typography.Title level={3}>知识库设置</Typography.Title>
+        <Typography.Paragraph type="secondary">
+          管理知识空间的基本信息、成员权限和邀请链接。
+        </Typography.Paragraph>
+      </div>
 
       <Card title="基本信息" style={{ marginBottom: 16 }}>
         {can('owner') ? (

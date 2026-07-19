@@ -4,6 +4,7 @@ import {
   LogoutOutlined,
   MenuOutlined,
   MessageOutlined,
+  ReadOutlined,
   SettingOutlined,
   UserOutlined,
 } from '@ant-design/icons';
@@ -14,7 +15,7 @@ import { Link, Outlet, useLocation, useNavigate, useParams } from 'react-router-
 
 import { ApiError } from '@/shared/api/client';
 import { useAuth, useKbRole, useMediaQuery } from '@/shared/hooks';
-import { ROLE_COLORS, ROLE_LABELS } from '@/shared/theme';
+import { ROLE_LABELS } from '@/shared/theme';
 
 import { ErrorState, ForbiddenState, LoadingState, NotFoundState } from './States';
 
@@ -79,9 +80,12 @@ export function KbLayout() {
       <Header className="ra-app-header">
         <Link to="/kbs" className="ra-brand" aria-label="返回知识库列表">
           <span className="ra-brand-mark">
-            <ApartmentOutlined />
+            <ReadOutlined />
           </span>
-          <span className="ra-brand-name">ReviewAgent</span>
+          <span className="ra-brand-copy">
+            <span className="ra-brand-name">ReviewAgent</span>
+            <span className="ra-brand-caption">PAPER GRAPH</span>
+          </span>
         </Link>
 
         {!showDesktopNav && (
@@ -96,15 +100,17 @@ export function KbLayout() {
 
         <div className="ra-kb-identity" title={kb?.name}>
           <span className="ra-kb-identity-dot" />
-          <Typography.Text className="ra-kb-name" ellipsis>
-            {kb?.name ?? '知识库'}
-          </Typography.Text>
+          <span className="ra-kb-identity-copy">
+            <span className="ra-kb-eyebrow">当前知识库</span>
+            <Typography.Text className="ra-kb-name" ellipsis>
+              {kb?.name ?? '知识库'}
+            </Typography.Text>
+          </span>
         </div>
 
         {showDesktopNav && (
           <Menu
             className="ra-main-nav"
-            theme="dark"
             mode="horizontal"
             selectedKeys={[active]}
             items={navItems}
@@ -113,7 +119,7 @@ export function KbLayout() {
 
         <Space className="ra-header-actions" size={8}>
           {role && (
-            <Tag className="ra-role-tag" color={ROLE_COLORS[role]}>
+            <Tag className={`ra-role-tag ra-role-${role}`} bordered={false}>
               {ROLE_LABELS[role]}
             </Tag>
           )}
@@ -128,7 +134,7 @@ export function KbLayout() {
             }}
           >
             <Button type="text" className="ra-user-trigger" aria-label="打开用户菜单">
-              <Avatar size={30} icon={<UserOutlined />}>
+              <Avatar size={30} icon={user?.display_name ? undefined : <UserOutlined />}>
                 {user?.display_name?.slice(0, 1)}
               </Avatar>
               <span className="ra-user-name">{user?.display_name}</span>

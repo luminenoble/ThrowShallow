@@ -7,7 +7,7 @@ import { useParams, useSearchParams } from 'react-router-dom';
 import type { MapGraph, MapNode, SourceAnchor } from '@/shared/api/types';
 import { EmptyState, SourceViewer } from '@/shared/components';
 import { useApiClient, useMediaQuery } from '@/shared/hooks';
-import { NODE_TYPE_COLORS, NODE_TYPE_LABELS } from '@/shared/theme';
+import { NODE_TYPE_COLORS, NODE_TYPE_LABELS, NODE_TYPE_SURFACES } from '@/shared/theme';
 import { MindMapCanvas } from '@/features/mindmap/MindMapCanvas';
 import { QaPanel } from '@/features/qa/QaPanel';
 
@@ -26,12 +26,15 @@ function ChapterNavigation({
     <div className="ra-chapter-panel">
       <div className="ra-panel-heading">
         <div>
+          <span className="ra-panel-eyebrow">OUTLINE</span>
           <Typography.Text strong>课程章节</Typography.Text>
           <Typography.Text type="secondary" className="ra-panel-caption">
             快速定位知识脉络
           </Typography.Text>
         </div>
-        <Tag bordered={false}>{nodes.length}</Tag>
+        <Tag className="ra-panel-count" bordered={false}>
+          {nodes.length}
+        </Tag>
       </div>
       {nodes.length === 0 ? (
         <EmptyState description="暂无章节节点" />
@@ -79,7 +82,16 @@ function NodeDetail({
   if (!nodeId || !node) return <EmptyState description="选择节点后查看知识详情" />;
   return (
     <div className="ra-node-detail">
-      <Tag color={NODE_TYPE_COLORS[node.node_type]}>{NODE_TYPE_LABELS[node.node_type]}</Tag>
+      <Tag
+        className="ra-node-type-tag"
+        bordered={false}
+        style={{
+          color: NODE_TYPE_COLORS[node.node_type],
+          background: NODE_TYPE_SURFACES[node.node_type],
+        }}
+      >
+        {NODE_TYPE_LABELS[node.node_type]}
+      </Tag>
       <Typography.Title level={4}>{node.title}</Typography.Title>
       <Typography.Paragraph className="ra-node-summary">{node.summary_md}</Typography.Paragraph>
       <div className="ra-detail-section-title">
@@ -157,6 +169,10 @@ export function MapWorkspace() {
   const contextPanel = (
     <div className="ra-context-panel">
       <div className="ra-context-switcher">
+        <div className="ra-context-heading">
+          <span className="ra-panel-eyebrow">INSPECTOR</span>
+          <Typography.Text strong>知识上下文</Typography.Text>
+        </div>
         <Segmented
           block
           value={panel}
@@ -195,12 +211,15 @@ export function MapWorkspace() {
       <Content className="ra-canvas-stage">
         {!isDesktop && (
           <div className="ra-workspace-toolbar">
-            <Button icon={<MenuUnfoldOutlined />} onClick={() => setChaptersOpen(true)}>
+            <Button
+              className="ra-floating-tool"
+              icon={<MenuUnfoldOutlined />}
+              onClick={() => setChaptersOpen(true)}
+            >
               章节
             </Button>
             <Button
-              type="primary"
-              ghost
+              className="ra-floating-tool ra-floating-tool-primary"
               icon={panel === 'qa' ? <MessageOutlined /> : <InfoCircleOutlined />}
               onClick={() => setContextOpen(true)}
             >
@@ -214,6 +233,12 @@ export function MapWorkspace() {
           onNodeSelect={(node) => selectNode(node.id)}
           onSourceJump={openViewer}
         />
+        <div className="ra-canvas-status" aria-label="导图状态">
+          <span className="ra-canvas-status-dot" />
+          <span>{graph.data?.nodes.length ?? 0} 个节点</span>
+          <span className="ra-canvas-status-divider" />
+          <span>知识白板</span>
+        </div>
       </Content>
 
       {isDesktop && (
@@ -223,6 +248,7 @@ export function MapWorkspace() {
       )}
 
       <Drawer
+        className="ra-workspace-drawer"
         title="课程章节"
         placement="left"
         width="min(86vw, 320px)"
@@ -234,6 +260,7 @@ export function MapWorkspace() {
       </Drawer>
 
       <Drawer
+        className="ra-workspace-drawer"
         title={panel === 'qa' ? 'AI 图谱问答' : '节点详情'}
         placement="right"
         width="min(92vw, 420px)"
