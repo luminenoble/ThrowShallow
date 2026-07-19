@@ -1,3 +1,4 @@
+import { ReadOutlined } from '@ant-design/icons';
 import { useMutation } from '@tanstack/react-query';
 import { Button, Card, Result } from 'antd';
 import { useEffect } from 'react';
@@ -13,7 +14,8 @@ export function JoinPage() {
   const navigate = useNavigate();
 
   const accept = useMutation({
-    mutationFn: () => client.request<Kb>('/invites/accept', { method: 'POST', body: { token: inviteToken } }),
+    mutationFn: () =>
+      client.request<Kb>('/invites/accept', { method: 'POST', body: { token: inviteToken } }),
     onSuccess: (kb) => navigate(`/kb/${kb.id}/map`, { replace: true }),
   });
 
@@ -24,8 +26,14 @@ export function JoinPage() {
   }, [token, inviteToken, navigate]);
 
   return (
-    <div style={{ display: 'flex', justifyContent: 'center', paddingTop: 96 }}>
-      <Card style={{ width: 480 }}>
+    <div className="ra-join-page">
+      <div className="ra-join-brand">
+        <span className="ra-auth-brand-mark">
+          <ReadOutlined />
+        </span>
+        <span>ReviewAgent</span>
+      </div>
+      <Card className="ra-join-card" bordered={false}>
         {accept.isError ? (
           <Result status="error" title="邀请无效或已过期" />
         ) : (
@@ -34,7 +42,12 @@ export function JoinPage() {
             title="加入共享知识库"
             subTitle="接受邀请后即可按角色访问该库的资料、导图与问答"
             extra={
-              <Button type="primary" loading={accept.isPending} onClick={() => accept.mutate()}>
+              <Button
+                className="ra-ink-button"
+                type="primary"
+                loading={accept.isPending}
+                onClick={() => accept.mutate()}
+              >
                 接受邀请
               </Button>
             }

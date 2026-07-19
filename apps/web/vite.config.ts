@@ -3,8 +3,9 @@ import path from 'node:path';
 import react from '@vitejs/plugin-react';
 import { defineConfig } from 'vite';
 
-export default defineConfig({
+export default defineConfig(({ mode }) => ({
   plugins: [react()],
+  define: mode === 'mock' ? { 'import.meta.env.VITE_USE_MSW': JSON.stringify('1') } : undefined,
   resolve: {
     alias: {
       '@': path.resolve(__dirname, 'src'),
@@ -19,4 +20,4 @@ export default defineConfig({
     },
   },
   build: { outDir: 'dist', sourcemap: true },
-});
+}));

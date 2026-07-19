@@ -7,8 +7,11 @@ import { useApiClient } from './useApiClient';
 const ORDER: Record<string, number> = { viewer: 1, editor: 2, owner: 3 };
 
 export interface KbRole {
+  kb: Kb | null;
   role: string | null;
   loading: boolean;
+  error: unknown;
+  reload: () => void;
   can: (min: 'viewer' | 'editor' | 'owner') => boolean;
 }
 
@@ -22,8 +25,13 @@ export function useKbRole(kbId: string | undefined): KbRole {
   });
   const role = query.data?.role ?? null;
   return {
+    kb: query.data ?? null,
     role,
     loading: query.isLoading,
+    error: query.error,
+    reload: () => {
+      void query.refetch();
+    },
     can: (min) => (role ? ORDER[role] >= ORDER[min] : false),
   };
 }
