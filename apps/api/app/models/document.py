@@ -39,10 +39,17 @@ class Page(Base, TimestampMixin):
 
 class Chunk(Base, TimestampMixin):
     __tablename__ = "chunks"
+    # 同一知识库内 idempotency_key 唯一（多数 chunk 该键为 null，NULL 不参与唯一约束）
+    __table_args__ = (
+        UniqueConstraint("kb_id", "idempotency_key", name="uq_chunk_kb_idem"),
+    )
 
     id: Mapped[str] = mapped_column(String, primary_key=True, default=new_uuid)
     kb_id: Mapped[str] = mapped_column(ForeignKey("knowledge_bases.id"), index=True)
-    doc_id: Mapped[str] = mapped_column(ForeignKey("documents.id"), index=True)
+    # kind=qa 的问题块不唯一属于某文档 → 允许为 null；资料类 chunk 由生产方保证非空
+    doc_id: Mapped[str | None] = mapped_column(
+        ForeignKey("documents.id"), index=True, nullable=True
+    )
     readable_md: Mapped[str] = mapped_column(Text)
     summary: Mapped[str] = mapped_column(Text, default="")
     anchors: Mapped[list] = mapped_column(JSON, default=list)
@@ -51,6 +58,17 @@ class Chunk(Base, TimestampMixin):
     token_len: Mapped[int] = mapped_column(Integer, default=0)
     embedding: Mapped[list[float] | None] = mapped_column(
         Vector(_EMBED_DIM).with_variant(JSON(), "sqlite"), nullable=True
+    )
+
+    # QA / AI 自主提问派生块的溯源与挂载（EXT 私有，不进核心 Chunk 契约）
+    origin: Mapped[str | None] = mapped_column(String, nullable=True)  # None=资料 | qa | ext_auto
+    idempotency_key: Mapped[str | None] = mapped_column(String, nullable=True, index=True)
+    source_hash: Mapped[str | None] = mapped_column(String, nullable=True)  # 幂等载荷指纹
+    qa_thread_id: Mapped[str | None] = mapped_column(String, nullable=True)
+    qa_message_id: Mapped[str | None] = mapped_column(String, nullable=True)
+    qa_answer_message_id: Mapped[str | None] = mapped_column(String, nullable=True)
+    section_id: Mapped[str | None] = mapped_column(
+        ForeignKey("chunk_tree_nodes.id"), nullable=True, index=True
     )
 
 
