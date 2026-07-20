@@ -101,6 +101,8 @@ def chat_side_effect(request: Request) -> Response:
         )
     if "层级摘要" in text:
         return Response(200, json=chat_payload("层级摘要正文（mock）"))
+    if "问题卡片" in text:
+        return Response(200, json=chat_payload("## 问题卡片（mock）\n\n复述用户问题的关注点。"))
     if "语义切块" in text:
         return Response(200, json=chat_payload(json.dumps(_mock_chunks(text), ensure_ascii=False)))
     if "试题抽取" in text:
