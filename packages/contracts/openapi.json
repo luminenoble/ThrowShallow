@@ -243,6 +243,31 @@
         "title": "DocumentDetailOut",
         "type": "object"
       },
+      "DocumentTreeOut": {
+        "properties": {
+          "document_id": {
+            "title": "Document Id",
+            "type": "string"
+          },
+          "roots": {
+            "items": {
+              "$ref": "#/components/schemas/TreeNodeOut"
+            },
+            "title": "Roots",
+            "type": "array"
+          },
+          "tree_version": {
+            "title": "Tree Version",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "document_id",
+          "tree_version"
+        ],
+        "title": "DocumentTreeOut",
+        "type": "object"
+      },
       "EdgeCreateIn": {
         "properties": {
           "dst": {
@@ -1078,6 +1103,65 @@
         "title": "TokenOut",
         "type": "object"
       },
+      "TreeNodeOut": {
+        "properties": {
+          "children": {
+            "items": {
+              "$ref": "#/components/schemas/TreeNodeOut"
+            },
+            "title": "Children",
+            "type": "array"
+          },
+          "chunk_ids": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Chunk Ids",
+            "type": "array"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "level": {
+            "title": "Level",
+            "type": "string"
+          },
+          "page_end": {
+            "title": "Page End",
+            "type": "integer"
+          },
+          "page_start": {
+            "title": "Page Start",
+            "type": "integer"
+          },
+          "question_chunk_ids": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Question Chunk Ids",
+            "type": "array"
+          },
+          "summary_md": {
+            "default": "",
+            "title": "Summary Md",
+            "type": "string"
+          },
+          "title": {
+            "title": "Title",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "title",
+          "level",
+          "page_start",
+          "page_end"
+        ],
+        "title": "TreeNodeOut",
+        "type": "object"
+      },
       "UploadOut": {
         "properties": {
           "doc_id": {
@@ -1411,6 +1495,53 @@
           }
         ],
         "summary": "List Chunks",
+        "tags": [
+          "extraction"
+        ]
+      }
+    },
+    "/api/v1/documents/{doc_id}/tree": {
+      "get": {
+        "operationId": "get_document_tree_api_v1_documents__doc_id__tree_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "doc_id",
+            "required": true,
+            "schema": {
+              "title": "Doc Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DocumentTreeOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Get Document Tree",
         "tags": [
           "extraction"
         ]
@@ -1975,6 +2106,16 @@
                 }
               ],
               "title": "Kinds"
+            }
+          },
+          {
+            "in": "query",
+            "name": "granularity",
+            "required": false,
+            "schema": {
+              "default": "chunk",
+              "title": "Granularity",
+              "type": "string"
             }
           }
         ],

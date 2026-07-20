@@ -90,6 +90,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/documents/{doc_id}/tree": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Document Tree */
+        get: operations["get_document_tree_api_v1_documents__doc_id__tree_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/health": {
         parameters: {
             query?: never;
@@ -674,6 +691,15 @@ export interface components {
             /** Uploader Id */
             uploader_id?: string | null;
         };
+        /** DocumentTreeOut */
+        DocumentTreeOut: {
+            /** Document Id */
+            document_id: string;
+            /** Roots */
+            roots?: components["schemas"]["TreeNodeOut"][];
+            /** Tree Version */
+            tree_version: number;
+        };
         /** EdgeCreateIn */
         EdgeCreateIn: {
             /** Dst */
@@ -983,6 +1009,30 @@ export interface components {
             token_type: string;
             user: components["schemas"]["UserOut"];
         };
+        /** TreeNodeOut */
+        TreeNodeOut: {
+            /** Children */
+            children?: components["schemas"]["TreeNodeOut"][];
+            /** Chunk Ids */
+            chunk_ids?: string[];
+            /** Id */
+            id: string;
+            /** Level */
+            level: string;
+            /** Page End */
+            page_end: number;
+            /** Page Start */
+            page_start: number;
+            /** Question Chunk Ids */
+            question_chunk_ids?: string[];
+            /**
+             * Summary Md
+             * @default
+             */
+            summary_md: string;
+            /** Title */
+            title: string;
+        };
         /** UploadOut */
         UploadOut: {
             /** Doc Id */
@@ -1187,6 +1237,37 @@ export interface operations {
                     "application/json": {
                         [key: string]: unknown;
                     };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_document_tree_api_v1_documents__doc_id__tree_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                doc_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DocumentTreeOut"];
                 };
             };
             /** @description Validation Error */
@@ -1570,6 +1651,7 @@ export interface operations {
                 q?: string;
                 k?: number;
                 kinds?: string[] | null;
+                granularity?: string;
             };
             header?: never;
             path: {

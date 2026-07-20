@@ -85,6 +85,41 @@ query → embed 一次
 关键收益（有测试锁定）：与查询向量完全一致、但位于语义无关章节的"毒饵" chunk，
 扁平余弦会排第一，两段式检索因其子树未命中而将其排除——这就是"先定位区间再读取"。
 
+### 粒度参数
+
+`search(..., granularity)` 三档：
+
+- `chunk`（默认）：上面的两段式碎块检索，行为不变。
+- `section`：直接在 section 摘要向量上排序，返回节摘要作为**载体 Chunk**（`id`=树节点 id、
+  非存储 chunk，`kind=concept` 承载 `summary_md`，anchor 落在该节首页），供宽泛问题一步拿到概览。
+- `auto`：比较"最佳 section 相似度"与"最佳 chunk 相似度"，前者显著更高（边际 0.05）→ 判为宽泛问题
+  升到 `section`，否则 `chunk`。无 section（无树/未摘要）时回退 `chunk`。
+
+HTTP `GET /kbs/{id}/chunks/search?granularity=chunk|section|auto`。QA 拿到 section 载体 Chunk 可直接进
+上下文并按其 anchor 回跳到该节首页；因 `id` 是树节点 id，任何按 chunk id 反查存储的消费方会自然落空
+（明确"这不是存储块"），不误当真实 chunk。
+
+## 文档树端点
+
+`GET /documents/{id}/tree`（viewer 只读）返回 doc→section 骨架，供 MAP 一次性建图种子与前端结构导航：
+
+```json
+{
+  "document_id": "DOC_ID",
+  "tree_version": 2748193,
+  "roots": [
+    {"id": "SECTION_ID", "title": "进程管理", "level": "section",
+     "page_start": 1, "page_end": 4, "summary_md": "...",
+     "chunk_ids": ["CHUNK_ID"], "question_chunk_ids": ["QA_CHUNK_ID"], "children": []}
+  ]
+}
+```
+
+- `roots` 为顶层 section（doc 根不出现），递归嵌套子 section；leaf 折叠进其父 section 的 `chunk_ids`。
+- `question_chunk_ids`：经问题摄取挂到该节（`Chunk.section_id`）的 `kind=qa` 块。
+- `tree_version` 为结构内容指纹（节点集合/层级/区间的 SHA1 截断为 int），结构变化即变——MAP 用它固定
+  "一次性快照"并判定树是否变了；当前树摄取期一次建成、不做双向实时同步。
+
 ## 测试与验证
 
 `tests/test_ext_chunk_tree.py`（云 AI 全 Mock）：
@@ -102,8 +137,7 @@ query → embed 一次
 - **（已实施）** `ChunkKind` 扩展 `"qa"` + `POST /internal/chunks/ingest`（问题摄取：
   QA 把原始问题/AI 自主提问交给 EXT，改写为 chunk 后按检索定位挂到树上 `section_id`，
   anchors 从 citations 继承保溯源）——见 `qa-ingest.md`
-- `Retriever.search` 增加粒度参数（宽泛问题直接返回 section 摘要而非碎 chunk）
-- `GET /documents/{id}/tree` 只读端点（MAP 取建图骨架、前端结构导航；随问题摄取延后，
-  EXT 已记录 `Chunk.section_id`，待 MAP 确认需要一次性建图快照时再加）
+- **（已实施）** `Retriever.search` 粒度参数（宽泛问题返回 section 摘要而非碎 chunk）——见上「粒度参数」
+- **（已实施）** `GET /documents/{id}/tree` 只读端点（MAP 建图种子、前端结构导航）——见上「文档树端点」
 - 压缩器按子树分配 token 预算、按祖先路径做 LongLLMLingua 式文档重排（M4）
 - 量大后定位/精排切 pgvector SQL 排序（当前 Python 侧计算，fixtures 规模毫秒级）

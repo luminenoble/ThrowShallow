@@ -179,7 +179,8 @@ bbox 为页面归一化坐标 `[x0, y0, x1, y1]`，null 表示整页。
 | `/kbs/{id}/documents`（上传，multipart） | POST | EXT | UI |
 | `/kbs/{id}/documents` `/documents/{id}` | GET/DELETE | EXT | UI, MAP |
 | `/documents/{id}/chunks` | GET | EXT | MAP, QA, UI |
-| `/kbs/{id}/chunks/search?q=&k=&kinds=`（向量检索，`kinds` 可重复，省略则排除 qa） | GET | EXT | QA, MAP |
+| `/kbs/{id}/chunks/search?q=&k=&kinds=&granularity=`（向量检索，`kinds` 可重复省略则排除 qa，`granularity`=chunk\|section\|auto） | GET | EXT | QA, MAP |
+| `/documents/{id}/tree`（文档逻辑树，MAP 建图种子/前端结构导航） | GET | EXT | MAP, UI |
 | `/pages/{id}/render`（页面渲染图 PNG） | GET | EXT | UI(SourceViewer) |
 | `/images/{id}` `/images/{id}/analyze` | GET/POST | EXT | MAP, QA, UI |
 | `/internal/compress`（问答期压缩，见下） | POST | EXT | QA |
@@ -199,9 +200,10 @@ bbox 为页面归一化坐标 `[x0, y0, x1, y1]`，null 表示整页。
 ```python
 class Retriever(Protocol):        # EXT 实现，QA/MAP 消费
     async def search(self, kb_id: str, query: str, k: int,
-                     kinds: list[str] | None = None) -> list[Chunk]: ...
-    # kinds=None → 默认集合 concept/example/exam_question（排除 qa）；
-    # 显式传入（含 ["qa"]）→ 严格按传入过滤
+                     kinds: list[str] | None = None,
+                     granularity: str = "chunk") -> list[Chunk]: ...
+    # kinds=None → 默认集合 concept/example/exam_question（排除 qa）；显式传入严格过滤
+    # granularity=chunk（碎块）| section（返回节摘要作载体 Chunk，id=树节点 id）| auto（宽泛问题升到 section）
 
 class ContextCompressor(Protocol): # EXT 实现，QA 消费
     async def compress(self, query: str, chunks: list[Chunk],

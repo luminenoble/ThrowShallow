@@ -107,7 +107,7 @@ EXT 同步返回，目标 1–3 秒；QA 侧超时建议 5 秒，失败不回写
 
 ## 本轮延后
 
-- `GET /documents/{id}/tree`（MAP 建图种子）：单次 adopt 不依赖它（EXT 响应已直接返回 `qa_chunk_id` 与挂载 section）。EXT 已记录 `Chunk.section_id`，端点可在 MAP 确认需要一次性建图快照时再加，不阻塞问题摄取。
+- ~~`GET /documents/{id}/tree`（MAP 建图种子）~~ **已实施**：返回 doc→section 骨架，每节含 `chunk_ids` 与挂到该节的 `question_chunk_ids`（问题摄取的 qa 块）。见 `ext-chunk-tree.md`「文档树端点」。
 - 「AI 派生证据能否成为最终答案引用」：默认检索排除 qa，标准问答不受影响；将来显式允许 qa 参与检索时再单独定义，不得把它冒充原文证据。
 
 ## 最小联调验收
