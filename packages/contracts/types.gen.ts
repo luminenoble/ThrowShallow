@@ -158,6 +158,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/internal/chunks/ingest": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Ingest Chunk */
+        post: operations["ingest_chunk_api_v1_internal_chunks_ingest_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/internal/compress": {
         parameters: {
             query?: never;
@@ -579,6 +596,32 @@ export interface components {
             /** File */
             file: string;
         };
+        /** ChunkIngestIn */
+        ChunkIngestIn: {
+            /** Idempotency Key */
+            idempotency_key: string;
+            /** Kb Id */
+            kb_id: string;
+            /**
+             * Kind
+             * @default qa
+             * @enum {string}
+             */
+            kind: "concept" | "example" | "exam_question" | "qa";
+            provenance?: components["schemas"]["IngestProvenance"];
+            /** Text */
+            text: string;
+        };
+        /** ChunkIngestOut */
+        ChunkIngestOut: {
+            /** Anchors */
+            anchors?: components["schemas"]["SourceAnchor"][];
+            attachment?: components["schemas"]["IngestAttachment"];
+            /** Chunk Id */
+            chunk_id: string;
+            /** Created */
+            created: boolean;
+        };
         /** CompressIn */
         CompressIn: {
             /** Chunks */
@@ -672,6 +715,33 @@ export interface components {
              * @enum {string}
              */
             vlm_status: "skipped" | "pending" | "done";
+        };
+        /** IngestAttachment */
+        IngestAttachment: {
+            /**
+             * Score
+             * @default 0
+             */
+            score: number;
+            /** Section Id */
+            section_id?: string | null;
+        };
+        /** IngestProvenance */
+        IngestProvenance: {
+            /** Answer Message Id */
+            answer_message_id?: string | null;
+            /** Cited Chunk Ids */
+            cited_chunk_ids?: string[];
+            /** Message Id */
+            message_id?: string | null;
+            /**
+             * Origin
+             * @default qa
+             * @enum {string}
+             */
+            origin: "qa" | "ext_auto";
+            /** Thread Id */
+            thread_id?: string | null;
         };
         /** InviteAcceptIn */
         InviteAcceptIn: {
@@ -1245,6 +1315,39 @@ export interface operations {
             };
         };
     };
+    ingest_chunk_api_v1_internal_chunks_ingest_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ChunkIngestIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ChunkIngestOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     compress_api_v1_internal_compress_post: {
         parameters: {
             query?: never;
@@ -1466,7 +1569,7 @@ export interface operations {
             query?: {
                 q?: string;
                 k?: number;
-                kinds?: string | null;
+                kinds?: string[] | null;
             };
             header?: never;
             path: {

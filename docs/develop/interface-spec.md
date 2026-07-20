@@ -109,15 +109,17 @@ bbox 为页面归一化坐标 `[x0, y0, x1, y1]`，null 表示整页。
 
 ```json
 {
-  "id": "uuid", "kb_id": "uuid", "doc_id": "uuid",
+  "id": "uuid", "kb_id": "uuid", "doc_id": "uuid|null",
   "readable_md": "## 进程调度\n...",
   "summary": "一句话摘要",
   "anchors": ["SourceAnchor"],
   "image_refs": ["image_asset_id"],
-  "kind": "concept|example|exam_question",
+  "kind": "concept|example|exam_question|qa",
   "token_len": 512
 }
 ```
+
+`kind=qa` 为用户/AI 派生的问题块（见 `qa-ingest.md`）：`doc_id` 允许为 `null`（问题不唯一属于某文档，来源经 `anchors[].doc_id` 表达）；其余 kind 的 `doc_id` 仍非空。默认检索排除 `qa`。
 
 **ImageAsset**（EXT 产出）：
 
@@ -177,10 +179,11 @@ bbox 为页面归一化坐标 `[x0, y0, x1, y1]`，null 表示整页。
 | `/kbs/{id}/documents`（上传，multipart） | POST | EXT | UI |
 | `/kbs/{id}/documents` `/documents/{id}` | GET/DELETE | EXT | UI, MAP |
 | `/documents/{id}/chunks` | GET | EXT | MAP, QA, UI |
-| `/kbs/{id}/chunks/search?q=&k=`（向量检索） | GET | EXT | QA, MAP |
+| `/kbs/{id}/chunks/search?q=&k=&kinds=`（向量检索，`kinds` 可重复，省略则排除 qa） | GET | EXT | QA, MAP |
 | `/pages/{id}/render`（页面渲染图 PNG） | GET | EXT | UI(SourceViewer) |
 | `/images/{id}` `/images/{id}/analyze` | GET/POST | EXT | MAP, QA, UI |
 | `/internal/compress`（问答期压缩，见下） | POST | EXT | QA |
+| `/internal/chunks/ingest`（问题摄取，见 `qa-ingest.md`） | POST | EXT | QA |
 | `/kbs/{id}/map`（整图/子树） | GET | MAP | UI, QA |
 | `/map/nodes` `/map/nodes/{id}` `/map/edges` | CRUD | MAP | UI, QA |
 | `/map/nodes/{id}/sources` | GET | MAP | UI |
@@ -197,6 +200,8 @@ bbox 为页面归一化坐标 `[x0, y0, x1, y1]`，null 表示整页。
 class Retriever(Protocol):        # EXT 实现，QA/MAP 消费
     async def search(self, kb_id: str, query: str, k: int,
                      kinds: list[str] | None = None) -> list[Chunk]: ...
+    # kinds=None → 默认集合 concept/example/exam_question（排除 qa）；
+    # 显式传入（含 ["qa"]）→ 严格按传入过滤
 
 class ContextCompressor(Protocol): # EXT 实现，QA 消费
     async def compress(self, query: str, chunks: list[Chunk],

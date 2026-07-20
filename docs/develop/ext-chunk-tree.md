@@ -97,12 +97,13 @@ query → embed 一次
 
 ## 后续入口（需 [contract] PR 的部分）
 
-本设计刻意不动契约；以下升级项累积到一个 `[contract]` PR：
+本设计刻意不动契约；以下升级项累积到 `[contract]` PR：
 
+- **（已实施）** `ChunkKind` 扩展 `"qa"` + `POST /internal/chunks/ingest`（问题摄取：
+  QA 把原始问题/AI 自主提问交给 EXT，改写为 chunk 后按检索定位挂到树上 `section_id`，
+  anchors 从 citations 继承保溯源）——见 `qa-ingest.md`
 - `Retriever.search` 增加粒度参数（宽泛问题直接返回 section 摘要而非碎 chunk）
-- `GET /documents/{id}/tree` 只读端点（MAP 取建图骨架、前端结构导航）
-- `ChunkKind` 扩展 `"qa"` + `POST /internal/chunks/ingest`（问题摄取，方案二：
-  QA 把原始问题/AI 自主提问交给 EXT，改写为 chunk 后按检索定位挂到树上，
-  anchors 从 citations 继承保溯源）
+- `GET /documents/{id}/tree` 只读端点（MAP 取建图骨架、前端结构导航；随问题摄取延后，
+  EXT 已记录 `Chunk.section_id`，待 MAP 确认需要一次性建图快照时再加）
 - 压缩器按子树分配 token 预算、按祖先路径做 LongLLMLingua 式文档重排（M4）
 - 量大后定位/精排切 pgvector SQL 排序（当前 Python 侧计算，fixtures 规模毫秒级）

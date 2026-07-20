@@ -56,6 +56,71 @@
         "title": "Body_upload_document_api_v1_kbs__kb_id__documents_post",
         "type": "object"
       },
+      "ChunkIngestIn": {
+        "properties": {
+          "idempotency_key": {
+            "title": "Idempotency Key",
+            "type": "string"
+          },
+          "kb_id": {
+            "title": "Kb Id",
+            "type": "string"
+          },
+          "kind": {
+            "default": "qa",
+            "enum": [
+              "concept",
+              "example",
+              "exam_question",
+              "qa"
+            ],
+            "title": "Kind",
+            "type": "string"
+          },
+          "provenance": {
+            "$ref": "#/components/schemas/IngestProvenance"
+          },
+          "text": {
+            "title": "Text",
+            "type": "string"
+          }
+        },
+        "required": [
+          "idempotency_key",
+          "kb_id",
+          "text"
+        ],
+        "title": "ChunkIngestIn",
+        "type": "object"
+      },
+      "ChunkIngestOut": {
+        "properties": {
+          "anchors": {
+            "items": {
+              "$ref": "#/components/schemas/SourceAnchor"
+            },
+            "title": "Anchors",
+            "type": "array"
+          },
+          "attachment": {
+            "$ref": "#/components/schemas/IngestAttachment"
+          },
+          "chunk_id": {
+            "title": "Chunk Id",
+            "type": "string"
+          },
+          "created": {
+            "title": "Created",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "chunk_id",
+          "created"
+        ],
+        "title": "ChunkIngestOut",
+        "type": "object"
+      },
       "CompressIn": {
         "properties": {
           "chunks": {
@@ -281,6 +346,83 @@
           "vlm_status"
         ],
         "title": "ImageAsset",
+        "type": "object"
+      },
+      "IngestAttachment": {
+        "properties": {
+          "score": {
+            "default": 0.0,
+            "title": "Score",
+            "type": "number"
+          },
+          "section_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Section Id"
+          }
+        },
+        "title": "IngestAttachment",
+        "type": "object"
+      },
+      "IngestProvenance": {
+        "properties": {
+          "answer_message_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Answer Message Id"
+          },
+          "cited_chunk_ids": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Cited Chunk Ids",
+            "type": "array"
+          },
+          "message_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Message Id"
+          },
+          "origin": {
+            "default": "qa",
+            "enum": [
+              "qa",
+              "ext_auto"
+            ],
+            "title": "Origin",
+            "type": "string"
+          },
+          "thread_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Thread Id"
+          }
+        },
+        "title": "IngestProvenance",
         "type": "object"
       },
       "InviteAcceptIn": {
@@ -1433,6 +1575,52 @@
         ]
       }
     },
+    "/api/v1/internal/chunks/ingest": {
+      "post": {
+        "operationId": "ingest_chunk_api_v1_internal_chunks_ingest_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ChunkIngestIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChunkIngestOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Ingest Chunk",
+        "tags": [
+          "extraction"
+        ]
+      }
+    },
     "/api/v1/internal/compress": {
       "post": {
         "operationId": "compress_api_v1_internal_compress_post",
@@ -1777,7 +1965,10 @@
             "schema": {
               "anyOf": [
                 {
-                  "type": "string"
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": "array"
                 },
                 {
                   "type": "null"
