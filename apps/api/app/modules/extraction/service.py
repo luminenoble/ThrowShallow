@@ -17,15 +17,40 @@ from sqlalchemy.ext.asyncio import async_sessionmaker
 from app.core.ai_gateway import AiGateway, UsageContext, get_ai_gateway
 from app.core.db import async_session_maker
 from app.core.schemas import Chunk as ChunkSchema
+from app.core.schemas import SourceAnchor
 from app.models import Chunk, ChunkTreeNode
 
 from .optimize import LlmContextCompressor, RuleImageGate
+from .pipeline.util import estimate_tokens
 
 # 定位阶段保留的子树数
 LOCATE_TOP_M = 3
 
 # 默认检索的 kind 集合：排除 qa，避免「用过去的问题回答当前问题」的自引用
 DEFAULT_SEARCH_KINDS = ("concept", "example", "exam_question")
+
+# auto 粒度：section 摘要最高相似度较最佳 chunk 高出该边际 → 判为宽泛问题，返回 section
+SECTION_GRANULARITY_MARGIN = 0.05
+
+
+def section_to_chunk(node: ChunkTreeNode) -> ChunkSchema:
+    """把 section 节点包装成 Chunk 载体：id=树节点 id（非存储 chunk），kind=concept 承载摘要，
+    anchor 落在该节区间首页。供 granularity=section 返回给 QA 直接进上下文。"""
+    body = node.summary_md or node.title
+    anchors = (
+        [SourceAnchor(doc_id=node.doc_id, page_no=node.page_start)] if node.doc_id else []
+    )
+    return ChunkSchema(
+        id=node.id,
+        kb_id=node.kb_id,
+        doc_id=node.doc_id,
+        readable_md=body,
+        summary=node.title,
+        anchors=anchors,
+        image_refs=[],
+        kind="concept",
+        token_len=estimate_tokens(body),
+    )
 
 
 def to_chunk_schema(row: Chunk) -> ChunkSchema:
@@ -116,8 +141,43 @@ class DbRetriever:
         scored.sort(key=lambda pair: pair[0], reverse=True)
         return [n for _, n in scored[:m]]
 
+    def _is_broad(
+        self, query_vec: list[float] | None, rows: list[Chunk], sections: list[ChunkTreeNode]
+    ) -> bool:
+        """auto 判定：section 摘要最高相似度显著高于任何 chunk → 宽泛问题。"""
+        if not query_vec or not sections:
+            return False
+        best_sec = max(_cosine(list(n.embedding), query_vec) for n in sections)
+        chunk_scores = [
+            _cosine(list(r.embedding), query_vec) for r in rows if r.embedding is not None
+        ]
+        best_chunk = max(chunk_scores) if chunk_scores else -1.0
+        return best_sec >= best_chunk + SECTION_GRANULARITY_MARGIN
+
+    def _rank_sections(
+        self,
+        query: str,
+        query_vec: list[float] | None,
+        sections: list[ChunkTreeNode],
+        k: int,
+    ) -> list[ChunkSchema]:
+        if query_vec:
+            scored = [(_cosine(list(n.embedding), query_vec), n) for n in sections]
+        else:
+            needle = query.lower()
+            scored = [
+                (float(f"{n.title}\n{n.summary_md}".lower().count(needle)), n) for n in sections
+            ]
+        scored.sort(key=lambda pair: pair[0], reverse=True)
+        return [section_to_chunk(n) for _, n in scored[:k]]
+
     async def search(
-        self, kb_id: str, query: str, k: int, kinds: list[str] | None = None
+        self,
+        kb_id: str,
+        query: str,
+        k: int,
+        kinds: list[str] | None = None,
+        granularity: str = "chunk",
     ) -> list[ChunkSchema]:
         # kinds=None → 默认集合（排除 qa）；显式传入（含 ["qa"]）→ 严格按传入过滤
         effective_kinds = list(kinds) if kinds is not None else list(DEFAULT_SEARCH_KINDS)
@@ -135,6 +195,14 @@ class DbRetriever:
             n.embedding is not None for n in nodes
         )
         query_vec = await self._embed_query(kb_id, query) if has_vectors else None
+
+        # 粒度：section 直接返回节摘要；auto 由宽泛度决定；无 section 时回退 chunk
+        sections = [n for n in nodes if n.level == "section" and n.embedding is not None]
+        resolved = granularity
+        if granularity == "auto":
+            resolved = "section" if self._is_broad(query_vec, rows, sections) else "chunk"
+        if resolved == "section" and sections:
+            return self._rank_sections(query, query_vec, sections, k)
 
         # ① 定位：命中子树内的 chunk + 无树文档的全部 chunk（历史数据兜底）
         candidates = rows
