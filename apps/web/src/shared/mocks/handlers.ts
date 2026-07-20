@@ -20,6 +20,8 @@ kbs.set(fixtures.kb.kb.id, { ...fixtures.kb.kb });
 const members: { kb_id: string; user_id: string; role: string }[] = (
   fixtures.kb.members as any[]
 ).map((m) => ({ ...m }));
+const qaThreads = (fixtures.qa.threads as any[]).map((thread) => ({ ...thread }));
+const qaMessages = (fixtures.qa.messages as any[]).map((message) => ({ ...message }));
 
 let seq = 1;
 const uid = () => `gen-${Date.now()}-${seq++}`;
@@ -487,24 +489,63 @@ export const handlers = [
     return HttpResponse.json({ anchors });
   }),
 
-  http.get(`${BASE}/kbs/:id/qa/threads`, () => HttpResponse.json(page(fixtures.qa.threads))),
+  http.get(`${BASE}/kbs/:id/qa/threads`, ({ params }) =>
+    HttpResponse.json(page(qaThreads.filter((thread) => thread.kb_id === params.id))),
+  ),
 
   http.get(`${BASE}/threads/:id/messages`, ({ params }) => {
-    const items = (fixtures.qa.messages as any[]).filter((m) => m.thread_id === params.id);
+    const items = qaMessages.filter((message) => message.thread_id === params.id);
     return HttpResponse.json(page(items));
   }),
 
-  http.post(`${BASE}/kbs/:id/qa/ask`, async () => {
+  http.post(`${BASE}/kbs/:id/qa/ask`, async ({ request, params }) => {
+    const body = (await request.json()) as { question: string; thread_id?: string };
+    const user = userFromAuth(request) ?? (fixtures.kb.users[0] as UserRec);
+    let threadId = body.thread_id;
+    if (!threadId || !qaThreads.some((thread) => thread.id === threadId)) {
+      threadId = uid();
+      qaThreads.unshift({
+        id: threadId,
+        kb_id: params.id,
+        title: body.question.slice(0, 20) || '新对话',
+        created_by: user.id,
+      });
+    }
+    const userMessageId = uid();
+    const assistantMessageId = uid();
+    const uncovered = /法国|天气|股票|新闻/.test(body.question);
+    const streamData: any = fixtures.askStream;
+    const answer = uncovered ? '资料中未覆盖。' : streamData.answer_md;
+    const citations = uncovered ? [] : streamData.citations;
+    const deltas = uncovered ? [answer] : streamData.deltas;
+    qaMessages.push({
+      id: userMessageId,
+      kb_id: params.id,
+      thread_id: threadId,
+      role: 'user',
+      content_md: body.question,
+      citations: [],
+      adopted_node_id: null,
+    });
+    qaMessages.push({
+      id: assistantMessageId,
+      kb_id: params.id,
+      thread_id: threadId,
+      role: 'assistant',
+      content_md: answer,
+      citations,
+      adopted_node_id: null,
+    });
+
     const stream = new ReadableStream({
       start(controller) {
         const enc = new TextEncoder();
         const send = (event: string, data: unknown) =>
           controller.enqueue(enc.encode(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`));
-        const s: any = fixtures.askStream;
-        send('meta', s.meta);
-        s.deltas.forEach((d: string) => send('delta', { text: d }));
-        send('citations', { citations: s.citations });
-        send('done', { message_id: s.message_id });
+        send('meta', { thread_id: threadId, message_id: assistantMessageId });
+        deltas.forEach((delta: string) => send('delta', { text: delta }));
+        send('citations', { citations });
+        send('done', { message_id: assistantMessageId });
         controller.close();
       },
     });
@@ -512,8 +553,10 @@ export const handlers = [
   }),
 
   http.post(`${BASE}/qa/messages/:id/adopt`, ({ params }) => {
-    const msg = (fixtures.qa.messages as any[]).find((m) => m.id === params.id);
-    return HttpResponse.json({ adopted_node_id: fixtures.ids.QA_NODE, message: msg });
+    const message = qaMessages.find((item) => item.id === params.id);
+    if (!message) return err(404, 'MESSAGE_NOT_FOUND', '消息不存在');
+    message.adopted_node_id = fixtures.ids.QA_NODE;
+    return HttpResponse.json({ adopted_node_id: fixtures.ids.QA_NODE, message });
   }),
 
   http.get(`${BASE}/kbs/:id/events`, () => HttpResponse.json({ events: [], cursor: 0 })),
