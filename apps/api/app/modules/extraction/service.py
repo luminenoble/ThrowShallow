@@ -24,6 +24,9 @@ from .optimize import LlmContextCompressor, RuleImageGate
 # 定位阶段保留的子树数
 LOCATE_TOP_M = 3
 
+# 默认检索的 kind 集合：排除 qa，避免「用过去的问题回答当前问题」的自引用
+DEFAULT_SEARCH_KINDS = ("concept", "example", "exam_question")
+
 
 def to_chunk_schema(row: Chunk) -> ChunkSchema:
     return ChunkSchema(
@@ -116,10 +119,12 @@ class DbRetriever:
     async def search(
         self, kb_id: str, query: str, k: int, kinds: list[str] | None = None
     ) -> list[ChunkSchema]:
+        # kinds=None → 默认集合（排除 qa）；显式传入（含 ["qa"]）→ 严格按传入过滤
+        effective_kinds = list(kinds) if kinds is not None else list(DEFAULT_SEARCH_KINDS)
         async with self._sf() as session:
-            stmt = select(Chunk).where(Chunk.kb_id == kb_id)
-            if kinds:
-                stmt = stmt.where(Chunk.kind.in_(kinds))
+            stmt = select(Chunk).where(
+                Chunk.kb_id == kb_id, Chunk.kind.in_(effective_kinds)
+            )
             rows = list((await session.execute(stmt)).scalars())
             stmt = select(ChunkTreeNode).where(ChunkTreeNode.kb_id == kb_id)
             nodes = list((await session.execute(stmt)).scalars())

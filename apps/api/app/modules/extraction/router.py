@@ -4,13 +4,19 @@ from __future__ import annotations
 
 import base64
 
-from fastapi import APIRouter, BackgroundTasks, Depends, File, Response, UploadFile
-from sqlalchemy import delete, func, select
+from fastapi import APIRouter, BackgroundTasks, Depends, File, Query, Response, UploadFile
+from sqlalchemy import delete, func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.db import get_session
 from app.core.errors import NotFoundError, ValidationFailed
-from app.core.rbac import RoleContext, get_current_user, register_kb_resolver, require_role
+from app.core.rbac import (
+    RoleContext,
+    assert_member,
+    get_current_user,
+    register_kb_resolver,
+    require_role,
+)
 from app.core.schemas import Chunk as ChunkSchema
 from app.core.schemas import CompressedContext
 from app.core.schemas import ImageAsset as ImageAssetSchema
@@ -18,6 +24,7 @@ from app.core.storage import get_storage
 from app.core.tasks import TaskContext, get_task_service
 from app.models import (
     Chunk,
+    ChunkTreeNode,
     Document,
     ExamQuestion,
     GateDecision,
@@ -29,10 +36,14 @@ from app.models import (
 
 from .pipeline import run_ingest
 from .pipeline.normalize import doc_type_of, normalized_key
+from .qa_ingest import ingest_question
 from .schemas import (
+    ChunkIngestIn,
+    ChunkIngestOut,
     CompressIn,
     DocumentDetailOut,
     DocumentOut,
+    IngestAttachment,
     PageOut,
     UploadOut,
     to_image_schema,
@@ -192,6 +203,20 @@ async def delete_document(
     image_ids = [i.id for i in images]
     if image_ids:
         await session.execute(delete(GateDecision).where(GateDecision.image_id.in_(image_ids)))
+    # 先摘除挂到本文档树 section 的 QA 问题块（doc_id=null，不随下面按 doc_id 删除），
+    # 再删逻辑树节点，避免悬挂外键
+    node_ids = list(
+        (
+            await session.execute(
+                select(ChunkTreeNode.id).where(ChunkTreeNode.doc_id == doc_id)
+            )
+        ).scalars()
+    )
+    if node_ids:
+        await session.execute(
+            update(Chunk).where(Chunk.section_id.in_(node_ids)).values(section_id=None)
+        )
+    await session.execute(delete(ChunkTreeNode).where(ChunkTreeNode.doc_id == doc_id))
     for model in (ImageAsset, Chunk, ExamQuestion, IngestStageRecord, Page):
         await session.execute(delete(model).where(model.doc_id == doc_id))
     await session.delete(doc)
@@ -223,10 +248,13 @@ async def search_chunks(
     kb_id: str,
     q: str = "",
     k: int = 5,
-    kinds: str | None = None,
+    kinds: list[str] | None = Query(None),  # 可重复 ?kinds=concept&kinds=example，也容忍逗号分隔
     ctx: RoleContext = Depends(require_role("viewer")),
 ) -> dict:
-    kind_list = [x.strip() for x in kinds.split(",") if x.strip()] if kinds else None
+    kind_list = None
+    if kinds:
+        kind_list = [x.strip() for item in kinds for x in item.split(",") if x.strip()]
+    # kinds 省略 → Retriever 默认排除 kind=qa
     items = [c.model_dump() for c in await get_retriever().search(kb_id, q, k, kind_list)]
     return {"items": items, "total": len(items)}
 
@@ -277,6 +305,29 @@ async def analyze_image(
     # 手动触发绕过门控（force=True），已分析的直接回缓存
     row = await get_image_gate().ensure_analyzed(image_id, reason="manual", force=True)
     return to_image_schema(row)
+
+
+# ---- 问题摄取（internal）----
+
+
+@router.post("/internal/chunks/ingest", response_model=ChunkIngestOut, status_code=201)
+async def ingest_chunk(
+    body: ChunkIngestIn,
+    response: Response,
+    user: User = Depends(get_current_user),
+    session: AsyncSession = Depends(get_session),
+) -> ChunkIngestOut:
+    # 写数据 → 要 editor（与 adopt 同级）；kb_id 在 body，内联校验成员角色
+    await assert_member(session, body.kb_id, user.id, "editor")
+    chunk, created, score = await ingest_question(session, body)
+    if not created:
+        response.status_code = 200  # 幂等重放
+    return ChunkIngestOut(
+        chunk_id=chunk.id,
+        created=created,
+        anchors=chunk.anchors or [],
+        attachment=IngestAttachment(section_id=chunk.section_id, score=round(score, 4)),
+    )
 
 
 # ---- 问答期压缩（internal）----
