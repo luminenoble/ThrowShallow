@@ -76,9 +76,9 @@ def clone_qa() -> dict:
 
 
 async def seed_database(session: AsyncSession) -> None:
-    """幂等写入演示用户 / 知识库 / 成员，供 seed_demo.py 与测试复用。"""
+    """幂等写入演示用户、知识库、成员与 QA 演示数据。"""
     from app.core.security import hash_password
-    from app.models import KbMember, KnowledgeBase, User
+    from app.models import KbMember, KnowledgeBase, MapNode, QaMessage, QaThread, User
 
     for user in kb_fixture["users"]:
         if await session.get(User, user["id"]) is None:
@@ -107,5 +107,19 @@ async def seed_database(session: AsyncSession) -> None:
             session.add(
                 KbMember(kb_id=member["kb_id"], user_id=member["user_id"], role=member["role"])
             )
+
+    # QA fixture 中已有一条已沉淀回答，先写入对应的图谱节点以满足外键。
+    qa_node = next(node for node in map_fixture["nodes"] if node["id"] == ids["QA_NODE"])
+    if await session.get(MapNode, qa_node["id"]) is None:
+        session.add(MapNode(**qa_node))
+
+    for thread in qa_fixture["threads"]:
+        if await session.get(QaThread, thread["id"]) is None:
+            session.add(QaThread(**thread))
+
+    await session.flush()
+    for message in qa_fixture["messages"]:
+        if await session.get(QaMessage, message["id"]) is None:
+            session.add(QaMessage(**message))
 
     await session.commit()

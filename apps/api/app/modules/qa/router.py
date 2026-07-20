@@ -1,105 +1,143 @@
-"""QA 问答 stub 端点：线程/消息、SSE 流式 ask（回放 fixtures）、adopt。"""
+"""QA 问答端点：数据库线程/消息、Graph-RAG 编排与 SSE 输出。"""
 
 from __future__ import annotations
 
 import json
+import logging
 from collections.abc import AsyncIterator
 
 from fastapi import APIRouter, Depends
 from fastapi.responses import StreamingResponse
-from pydantic import BaseModel
 
-from app.core.errors import NotFoundError
+from app.core.errors import ValidationFailed
+from app.core.events import get_event_bus
 from app.core.rbac import RoleContext, register_kb_resolver, require_role
-from app.core.schemas import QaMessage
-from app.demo_data import ask_stream_fixture, ids, kb_of
-from app.modules.qa.service import qa_store
+from app.modules.qa.orchestrator import QaOrchestrator, get_qa_orchestrator
+from app.modules.qa.schemas import AdoptIn, AskIn, ThreadCreateIn
+from app.modules.qa.service import (
+    QaService,
+    get_qa_service,
+    resolve_message_kb,
+    resolve_thread_kb,
+)
 
+logger = logging.getLogger(__name__)
 router = APIRouter(tags=["qa"])
 
-register_kb_resolver("thread_id", lambda _s, v: _resolve(v))
-register_kb_resolver("message_id", lambda _s, v: _resolve(v))
-
-
-async def _resolve(value: str) -> str | None:
-    return kb_of(value)
-
-
-class ThreadCreateIn(BaseModel):
-    title: str = "新对话"
-
-
-class AskIn(BaseModel):
-    question: str
-    thread_id: str | None = None
-
-
-class AdoptIn(BaseModel):
-    parent_node_id: str | None = None
+register_kb_resolver("thread_id", resolve_thread_kb)
+register_kb_resolver("message_id", resolve_message_kb)
 
 
 def _sse(event: str, data: dict) -> str:
     return f"event: {event}\ndata: {json.dumps(data, ensure_ascii=False)}\n\n"
 
 
+def _delta_chunks(content: str, size: int = 24):
+    for offset in range(0, len(content), size):
+        yield content[offset : offset + size]
+
+
 @router.get("/kbs/{kb_id}/qa/threads")
-async def list_threads(kb_id: str, ctx: RoleContext = Depends(require_role("viewer"))) -> dict:
-    items = qa_store.threads_for(kb_id)
+async def list_threads(
+    kb_id: str,
+    _ctx: RoleContext = Depends(require_role("viewer")),
+    service: QaService = Depends(get_qa_service),
+) -> dict:
+    items = await service.threads_for(kb_id)
     return {"items": items, "total": len(items), "page": 1, "size": len(items)}
 
 
 @router.post("/kbs/{kb_id}/qa/threads", status_code=201)
 async def create_thread(
-    kb_id: str, body: ThreadCreateIn, ctx: RoleContext = Depends(require_role("viewer"))
+    kb_id: str,
+    body: ThreadCreateIn,
+    ctx: RoleContext = Depends(require_role("viewer")),
+    service: QaService = Depends(get_qa_service),
 ) -> dict:
-    return qa_store.create_thread(kb_id, body.title, ctx.user.id)
+    title = body.title.strip() or "新对话"
+    if len(title) > 200:
+        raise ValidationFailed("线程标题不能超过 200 个字符")
+    return await service.create_thread(kb_id, title, ctx.user.id)
 
 
 @router.get("/threads/{thread_id}/messages")
 async def list_messages(
-    thread_id: str, ctx: RoleContext = Depends(require_role("viewer"))
+    thread_id: str,
+    _ctx: RoleContext = Depends(require_role("viewer")),
+    service: QaService = Depends(get_qa_service),
 ) -> dict:
-    items = [QaMessage(**m).model_dump() for m in qa_store.messages_for(thread_id)]
+    items = await service.messages_for(thread_id)
     return {"items": items, "total": len(items), "page": 1, "size": len(items)}
 
 
 @router.post("/kbs/{kb_id}/qa/ask")
-async def ask(kb_id: str, body: AskIn, ctx: RoleContext = Depends(require_role("viewer"))):
-    # 线程：沿用传入或新建
-    if body.thread_id and body.thread_id in qa_store.threads:
-        thread_id = body.thread_id
-    else:
-        thread_id = qa_store.create_thread(kb_id, body.question[:20] or "新对话", ctx.user.id)["id"]
-
-    qa_store.add_message(kb_id, thread_id, "user", body.question)
-    assistant = qa_store.add_message(
-        kb_id,
-        thread_id,
-        "assistant",
-        ask_stream_fixture["answer_md"],
-        ask_stream_fixture["citations"],
-    )
+async def ask(
+    kb_id: str,
+    body: AskIn,
+    ctx: RoleContext = Depends(require_role("viewer")),
+    service: QaService = Depends(get_qa_service),
+    orchestrator: QaOrchestrator = Depends(get_qa_orchestrator),
+):
+    question = body.question.strip()
+    if not question:
+        raise ValidationFailed("问题不能为空")
+    if len(question) > 4000:
+        raise ValidationFailed("问题不能超过 4000 个字符")
+    exchange = await service.start_exchange(kb_id, question, ctx.user.id, body.thread_id)
 
     async def event_stream() -> AsyncIterator[str]:
-        yield _sse("meta", {"thread_id": thread_id, "message_id": assistant["id"]})
-        for delta in ask_stream_fixture["deltas"]:
-            yield _sse("delta", {"text": delta})
-        yield _sse("citations", {"citations": ask_stream_fixture["citations"]})
-        yield _sse("done", {"message_id": assistant["id"]})
+        yield _sse(
+            "meta",
+            {
+                "thread_id": exchange.thread_id,
+                "message_id": exchange.assistant_message_id,
+            },
+        )
+        try:
+            answer = await orchestrator.answer(kb_id, question, user_id=ctx.user.id)
+            await service.finish_assistant(
+                exchange.assistant_message_id, answer.content_md, answer.citations
+            )
+            for delta in _delta_chunks(answer.content_md):
+                yield _sse("delta", {"text": delta})
+            yield _sse(
+                "citations",
+                {"citations": [item.model_dump(mode="json") for item in answer.citations]},
+            )
+            await get_event_bus().emit(
+                kb_id,
+                "qa.asked",
+                {
+                    "thread_id": exchange.thread_id,
+                    "message_id": exchange.assistant_message_id,
+                },
+                actor_id=ctx.user.id,
+            )
+            yield _sse("done", {"message_id": exchange.assistant_message_id})
+        except Exception:
+            logger.exception("QA 回答生成失败 message_id=%s", exchange.assistant_message_id)
+            await service.discard_assistant(exchange.assistant_message_id)
+            yield _sse(
+                "error",
+                {
+                    "code": "QA_GENERATION_FAILED",
+                    "message": "回答生成失败，请稍后重试",
+                    "detail": {},
+                },
+            )
 
-    return StreamingResponse(event_stream(), media_type="text/event-stream")
+    return StreamingResponse(
+        event_stream(),
+        media_type="text/event-stream",
+        headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
+    )
 
 
 @router.post("/qa/messages/{message_id}/adopt")
 async def adopt(
-    message_id: str, body: AdoptIn, ctx: RoleContext = Depends(require_role("editor"))
+    message_id: str,
+    _body: AdoptIn,
+    _ctx: RoleContext = Depends(require_role("editor")),
+    service: QaService = Depends(get_qa_service),
 ) -> dict:
-    message = qa_store.get_message(message_id)
-    if message is None:
-        raise NotFoundError("消息不存在", code="MESSAGE_NOT_FOUND")
-    if message["role"] != "assistant":
-        raise NotFoundError("只能采纳助手回答", code="MESSAGE_NOT_ADOPTABLE")
-    # stub：正式实现经 HTTP 调 MAP 建 node_type=qa 节点；此处回填演示 qa 节点 id
-    adopted_node_id = ids["QA_NODE"]
-    message["adopted_node_id"] = adopted_node_id
-    return {"adopted_node_id": adopted_node_id, "message": QaMessage(**message).model_dump()}
+    return await service.adopt(message_id)
