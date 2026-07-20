@@ -76,12 +76,24 @@ def clone_qa() -> dict:
 
 
 async def seed_database(session: AsyncSession) -> None:
-    """幂等写入演示用户 / 知识库 / 成员 / 文档 / 页 / chunk / 图片，供 seed_demo.py 与测试复用。
+    """幂等写入演示用户/库/成员 + 文档链（EXT）+ QA 图谱节点/线程/消息，供 seed_demo.py 与测试复用。
 
-    EXT 端点自 M1 起走 DB 查询，讲义 fixtures 需入库；导图/问答仍由各自 stub 从 fixtures 读。
+    EXT 端点自 M1 起走 DB 查询，讲义 fixtures（文档/页/chunk/图片）需入库；QA 演示的图谱节点、
+    线程与消息一并入库；导图整体仍由 MAP stub 从 fixtures 读。
     """
     from app.core.security import hash_password
-    from app.models import Chunk, Document, ImageAsset, KbMember, KnowledgeBase, Page, User
+    from app.models import (
+        Chunk,
+        Document,
+        ImageAsset,
+        KbMember,
+        KnowledgeBase,
+        MapNode,
+        Page,
+        QaMessage,
+        QaThread,
+        User,
+    )
 
     for user in kb_fixture["users"]:
         if await session.get(User, user["id"]) is None:
@@ -111,6 +123,7 @@ async def seed_database(session: AsyncSession) -> None:
                 KbMember(kb_id=member["kb_id"], user_id=member["user_id"], role=member["role"])
             )
 
+    # EXT：讲义文档链入库
     document = documents_fixture["document"]
     if await session.get(Document, document["id"]) is None:
         session.add(Document(**document))
@@ -124,5 +137,19 @@ async def seed_database(session: AsyncSession) -> None:
         if await session.get(ImageAsset, image["id"]) is None:
             # thumb_url 是 API 出参形态；DB 存 thumb_key（fixtures 无实际文件，端点兜底占位图）
             session.add(ImageAsset(**{k: v for k, v in image.items() if k != "thumb_url"}))
+
+    # QA：fixture 中已有一条已沉淀回答，先写入对应的图谱节点以满足外键
+    qa_node = next(node for node in map_fixture["nodes"] if node["id"] == ids["QA_NODE"])
+    if await session.get(MapNode, qa_node["id"]) is None:
+        session.add(MapNode(**qa_node))
+
+    for thread in qa_fixture["threads"]:
+        if await session.get(QaThread, thread["id"]) is None:
+            session.add(QaThread(**thread))
+
+    await session.flush()
+    for message in qa_fixture["messages"]:
+        if await session.get(QaMessage, message["id"]) is None:
+            session.add(QaMessage(**message))
 
     await session.commit()

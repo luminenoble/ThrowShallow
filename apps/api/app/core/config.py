@@ -33,6 +33,11 @@ class Settings(BaseSettings):
     litellm_api_key: str | None = None
     embed_dim: int = 1536
 
+    # QA：默认使用 fixtures，便于无云密钥独立开发；联调云模型时设 QA_USE_FIXTURE=false
+    qa_use_fixture: bool = True
+    qa_top_k: int = 5
+    qa_token_budget: int = 2048
+
     # 对象存储
     storage_root: str = "./storage"
 
