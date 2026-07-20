@@ -16,6 +16,11 @@ export function DocumentsRoute() {
           docId={anchor.doc_id}
           page={anchor.page_no}
           bbox={anchor.bbox ?? null}
+          onPageChange={(nextPage) =>
+            setAnchor((current) =>
+              current ? { ...current, page_no: nextPage, bbox: null } : current,
+            )
+          }
           onClose={() => setAnchor(null)}
         />
       )}
