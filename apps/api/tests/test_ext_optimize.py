@@ -11,16 +11,33 @@ from app.core.schemas import SourceAnchor
 from app.models import Chunk, Document, GateDecision, ImageAsset, Page
 from app.modules.extraction.optimize.compressor import LlmContextCompressor
 from app.modules.extraction.optimize.gate import RuleImageGate
-from app.modules.extraction.pipeline.images import classify
+from app.modules.extraction.pipeline.images import ImageFeatures, classify
 from app.modules.extraction.service import DbRetriever
 from tests._ai_mocks import fake_embedding, llm_calls_matching
 from tests._helpers import auth_header
 
 
+def _feat(area_ratio, text_overlap=0.0, std_norm=0.5, dominant_ratio=0.2):
+    return ImageFeatures(
+        area_ratio=area_ratio,
+        text_overlap=text_overlap,
+        std_norm=std_norm,
+        dominant_ratio=dominant_ratio,
+        page_no=1,
+    )
+
+
 def test_gate_rules():
-    assert classify(0.01, 0.0) == ("decorative", "skipped")
-    assert classify(0.5, 0.9) == ("text_only", "skipped")
-    assert classify(0.2, 0.1) == ("unknown", "pending")
+    # 面积过小 → 装饰
+    assert classify(_feat(0.01)) == ("decorative", "skipped")
+    # 近纯色（标准差极低）→ 装饰（纯色块/logo 底）
+    assert classify(_feat(0.3, std_norm=0.01)) == ("decorative", "skipped")
+    # 接近空白（单一灰度占比极高）→ 装饰
+    assert classify(_feat(0.3, dominant_ratio=0.95)) == ("decorative", "skipped")
+    # 图落在页面文字层上 → 文字截图/冗余
+    assert classify(_feat(0.5, text_overlap=0.9)) == ("text_only", "skipped")
+    # 复杂图形、无文字重叠 → 待定，交给按需 VLM
+    assert classify(_feat(0.2, text_overlap=0.1)) == ("unknown", "pending")
 
 
 async def _seed_image(demo, category: str, vlm_status: str) -> str:

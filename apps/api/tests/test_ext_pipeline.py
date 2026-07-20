@@ -12,6 +12,17 @@ from tests._ai_mocks import llm_calls_matching
 from tests._helpers import auth_header
 
 
+def _gradient_pixmap(size: int = 64) -> pymupdf.Pixmap:
+    """带纹理的 RGB 图：灰度标准差高、无主色 → 门控判为复杂图形（unknown/pending）。"""
+    data = bytearray()
+    for y in range(size):
+        for x in range(size):
+            data += bytes(
+                ((x * 255) // size, (y * 255) // size, ((x + y) * 255) // (2 * size))
+            )
+    return pymupdf.Pixmap(pymupdf.csRGB, size, size, bytes(data), False)
+
+
 def make_lecture_pdf() -> bytes:
     """两页讲义：P1 带文本层；P2 一大一小两张内嵌图片（无文本 → 图片规则可控）。"""
     doc = pymupdf.open()
@@ -24,9 +35,8 @@ def make_lecture_pdf() -> bytes:
         fontname="china-s",  # 内置 CJK 字体；默认 helv 无法编码中文
     )
     page2 = doc.new_page()
-    big = pymupdf.Pixmap(pymupdf.csRGB, pymupdf.IRect(0, 0, 200, 200))
-    big.clear_with(120)
-    page2.insert_image(pymupdf.Rect(100, 100, 400, 400), pixmap=big)  # 占页面 ~18% → pending
+    # 大图有纹理（非纯色）且不落在文字上 → unknown/pending
+    page2.insert_image(pymupdf.Rect(100, 100, 400, 400), pixmap=_gradient_pixmap())
     small = pymupdf.Pixmap(pymupdf.csRGB, pymupdf.IRect(0, 0, 20, 20))
     small.clear_with(30)
     page2.insert_image(pymupdf.Rect(500, 780, 530, 810), pixmap=small)  # <3% → decorative
@@ -114,6 +124,51 @@ async def test_upload_ingest_end_to_end(client, demo, ai_mock):
     # 检索端点（向量 + 关键词混合路径）
     r = await client.get(f"/kbs/{kb}/chunks/search?q=进程&k=3", headers=oh)
     assert r.status_code == 200 and 0 < len(r.json()["items"]) <= 3
+
+
+def make_solid_image_pdf() -> bytes:
+    """一页：一张大面积（~18%）但近纯色的图（logo 底/装饰）。"""
+    doc = pymupdf.open()
+    page = doc.new_page()
+    page.insert_text((60, 780), "纯色图片测试页。", fontsize=12, fontname="china-s")
+    solid = pymupdf.Pixmap(pymupdf.csRGB, pymupdf.IRect(0, 0, 200, 200))
+    solid.clear_with(200)
+    page.insert_image(pymupdf.Rect(100, 100, 400, 400), pixmap=solid)
+    return doc.tobytes()
+
+
+async def test_solid_large_image_skipped_by_color_rule(client, demo, ai_mock):
+    """大面积但近纯色的图应被颜色规则判为 decorative/skipped（非面积规则触发）。"""
+    kb = demo["KB"]
+    oh = auth_header(demo["OWNER"])
+    r = await client.post(
+        f"/kbs/{kb}/documents",
+        files={"file": ("纯色图.pdf", make_solid_image_pdf(), "application/pdf")},
+        headers=oh,
+    )
+    task_id, doc_id = r.json()["task_id"], r.json()["doc_id"]
+    r = await client.get(f"/tasks/{task_id}", headers=oh)
+    assert r.json()["status"] == "done", r.json()
+
+    async with async_session_maker() as session:
+        images = list(
+            (await session.execute(select(ImageAsset).where(ImageAsset.doc_id == doc_id)))
+            .scalars()
+        )
+        assert len(images) == 1
+        img = images[0]
+        assert (img.category, img.vlm_status) == ("decorative", "skipped")
+        decision = (
+            await session.execute(
+                select(GateDecision).where(GateDecision.image_id == img.id)
+            )
+        ).scalars().first()
+        # 面积不小（~18%）→ 面积规则不触发；靠近纯色特征判定
+        assert decision.features["area_ratio"] > 0.03
+        assert decision.features["std_norm"] <= 0.06
+        assert decision.decision == "skipped"
+    # 未触发按需 VLM
+    assert llm_calls_matching(ai_mock, "描述这张图片") == 0
 
 
 async def test_pipeline_idempotent_rerun(client, demo, ai_mock):
