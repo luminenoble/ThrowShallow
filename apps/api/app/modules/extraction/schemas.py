@@ -77,6 +77,30 @@ class ChunkIngestOut(BaseModel):
     attachment: IngestAttachment = Field(default_factory=IngestAttachment)
 
 
+# ---- 文档逻辑树（MAP 建图种子 / 前端结构导航）----
+
+
+class TreeNodeOut(BaseModel):
+    id: str  # ChunkTreeNode id
+    title: str
+    level: str  # doc | section | leaf（roots 下均为 section）
+    page_start: int
+    page_end: int
+    summary_md: str = ""
+    chunk_ids: list[str] = Field(default_factory=list)  # 该节叶子挂接的资料 chunk
+    question_chunk_ids: list[str] = Field(default_factory=list)  # 挂到该节的 kind=qa 问题块
+    children: list[TreeNodeOut] = Field(default_factory=list)
+
+
+class DocumentTreeOut(BaseModel):
+    document_id: str
+    tree_version: int  # 结构内容指纹（结构变化即变），供 MAP 固定快照建图
+    roots: list[TreeNodeOut] = Field(default_factory=list)
+
+
+TreeNodeOut.model_rebuild()
+
+
 def image_thumb_url(image_id: str) -> str:
     return f"/api/v1/images/{image_id}/thumb"
 

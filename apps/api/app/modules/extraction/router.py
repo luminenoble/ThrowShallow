@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import base64
+import hashlib
 
 from fastapi import APIRouter, BackgroundTasks, Depends, File, Query, Response, UploadFile
 from sqlalchemy import delete, func, select, update
@@ -43,8 +44,10 @@ from .schemas import (
     CompressIn,
     DocumentDetailOut,
     DocumentOut,
+    DocumentTreeOut,
     IngestAttachment,
     PageOut,
+    TreeNodeOut,
     UploadOut,
     to_image_schema,
 )
@@ -249,14 +252,81 @@ async def search_chunks(
     q: str = "",
     k: int = 5,
     kinds: list[str] | None = Query(None),  # 可重复 ?kinds=concept&kinds=example，也容忍逗号分隔
+    granularity: str = "chunk",  # chunk | section | auto
     ctx: RoleContext = Depends(require_role("viewer")),
 ) -> dict:
     kind_list = None
     if kinds:
         kind_list = [x.strip() for item in kinds for x in item.split(",") if x.strip()]
+    if granularity not in ("chunk", "section", "auto"):
+        granularity = "chunk"
     # kinds 省略 → Retriever 默认排除 kind=qa
-    items = [c.model_dump() for c in await get_retriever().search(kb_id, q, k, kind_list)]
-    return {"items": items, "total": len(items)}
+    results = await get_retriever().search(kb_id, q, k, kind_list, granularity)
+    return {"items": [c.model_dump() for c in results], "total": len(results)}
+
+
+@router.get("/documents/{doc_id}/tree", response_model=DocumentTreeOut)
+async def get_document_tree(
+    doc_id: str,
+    ctx: RoleContext = Depends(require_role("viewer")),
+    session: AsyncSession = Depends(get_session),
+) -> DocumentTreeOut:
+    doc = await session.get(Document, doc_id)
+    if doc is None:
+        raise NotFoundError("文档不存在", code="DOCUMENT_NOT_FOUND")
+    nodes = list(
+        (
+            await session.execute(
+                select(ChunkTreeNode).where(ChunkTreeNode.doc_id == doc_id)
+            )
+        ).scalars()
+    )
+    if not nodes:
+        return DocumentTreeOut(document_id=doc_id, tree_version=0, roots=[])
+
+    node_ids = [n.id for n in nodes]
+    qa_by_section: dict[str, list[str]] = {}
+    for cid, sid in (
+        await session.execute(
+            select(Chunk.id, Chunk.section_id).where(
+                Chunk.section_id.in_(node_ids), Chunk.kind == "qa"
+            )
+        )
+    ).all():
+        qa_by_section.setdefault(sid, []).append(cid)
+
+    children_of: dict[str | None, list[ChunkTreeNode]] = {}
+    for node in nodes:
+        children_of.setdefault(node.parent_id, []).append(node)
+    for siblings in children_of.values():
+        siblings.sort(key=lambda n: n.seq)
+
+    def build(section: ChunkTreeNode) -> TreeNodeOut:
+        kids = children_of.get(section.id, [])
+        chunk_ids = [cid for le in kids if le.level == "leaf" for cid in (le.chunk_refs or [])]
+        return TreeNodeOut(
+            id=section.id,
+            title=section.title,
+            level=section.level,
+            page_start=section.page_start,
+            page_end=section.page_end,
+            summary_md=section.summary_md,
+            chunk_ids=chunk_ids,
+            question_chunk_ids=qa_by_section.get(section.id, []),
+            children=[build(c) for c in kids if c.level == "section"],
+        )
+
+    root = next((n for n in nodes if n.level == "doc"), None)
+    top = children_of.get(root.id, []) if root else [
+        n for n in nodes if n.level == "section" and n.parent_id is None
+    ]
+    roots = [build(s) for s in top if s.level == "section"]
+    # 结构内容指纹：节点集合/层级/区间变化即变（供 MAP 判定「树是否变了」）
+    fingerprint = "|".join(
+        sorted(f"{n.id}:{n.parent_id}:{n.seq}:{n.page_start}:{n.page_end}" for n in nodes)
+    )
+    version = int(hashlib.sha1(fingerprint.encode("utf-8")).hexdigest()[:8], 16)
+    return DocumentTreeOut(document_id=doc_id, tree_version=version, roots=roots)
 
 
 # ---- 页面渲染与图片 ----
