@@ -375,6 +375,11 @@ export const handlers = [
     return HttpResponse.json({ items: pool.slice(0, 5), total: pool.length });
   }),
 
+  http.get(`${BASE}/kbs/:id/events`, ({ request }) => {
+    if (!userFromAuth(request)) return err(401, 'AUTH_REQUIRED', '未登录');
+    return HttpResponse.json({ events: [], cursor: 0 });
+  }),
+
   http.get(`${BASE}/kbs/:id/map`, ({ params }) => {
     const kbId = String(params.id);
     return HttpResponse.json({
@@ -406,6 +411,64 @@ export const handlers = [
     mapDeletedNodeIds.delete(node.id);
     persistMapNodeOverrides();
     return HttpResponse.json(node, { status: 201 });
+  }),
+
+  http.post(`${BASE}/map/nodes/:id/merge`, async ({ request, params }) => {
+    const user = userFromAuth(request);
+    if (!user) return err(401, 'AUTH_REQUIRED', '未登录');
+
+    const target = findMapNode(String(params.id));
+    const body = (await request.json()) as any;
+    const source = findMapNode(String(body.source_id));
+    if (!target || !source) return err(404, 'NODE_NOT_FOUND', '待合并节点不存在');
+    if (target.id === source.id || target.kb_id !== source.kb_id) {
+      return err(400, 'NODE_MERGE_INVALID', '只能合并同一知识库中的不同节点');
+    }
+    const role = roleOf(target.kb_id, user.id);
+    if (role !== 'owner' && role !== 'editor') return err(403, 'ROLE_REQUIRED', '需要 Editor');
+    if (target.version !== body.target_version || source.version !== body.source_version) {
+      return HttpResponse.json(
+        { error: { code: 'VERSION_CONFLICT', message: '节点已被其他成员修改', detail: { target, source } } },
+        { status: 409 },
+      );
+    }
+
+    const previousMergedIds = Array.isArray(target.meta?.merged_node_ids)
+      ? target.meta.merged_node_ids
+      : [];
+    const merged = {
+      ...target,
+      version: target.version + 1,
+      chunk_refs: [...new Set([...(target.chunk_refs ?? []), ...(source.chunk_refs ?? [])])],
+      image_refs: [...new Set([...(target.image_refs ?? []), ...(source.image_refs ?? [])])],
+      meta: {
+        ...target.meta,
+        merged_node_ids: [...new Set([...previousMergedIds, source.id])],
+      },
+    };
+    const allEdges = mapEdgesFor(target.kb_id);
+    const unaffectedKeys = new Set(
+      allEdges
+        .filter((edge) => edge.src !== source.id && edge.dst !== source.id)
+        .map((edge) => `${edge.src}:${edge.dst}:${edge.relation}`),
+    );
+    for (const edge of allEdges.filter((item) => item.src === source.id || item.dst === source.id)) {
+      if (mapEdgeAdditions.has(edge.id)) mapEdgeAdditions.delete(edge.id);
+      else mapDeletedEdgeIds.add(edge.id);
+
+      const src = edge.src === source.id ? target.id : edge.src;
+      const dst = edge.dst === source.id ? target.id : edge.dst;
+      const key = `${src}:${dst}:${edge.relation}`;
+      if (src !== dst && !unaffectedKeys.has(key)) {
+        const edgeId = uid();
+        mapEdgeAdditions.set(edgeId, { id: edgeId, kb_id: target.kb_id, src, dst, relation: edge.relation });
+        unaffectedKeys.add(key);
+      }
+    }
+    mapNodeOverrides.set(target.id, merged);
+    mapDeletedNodeIds.add(source.id);
+    persistMapNodeOverrides();
+    return HttpResponse.json({ node: merged, removed_node_id: source.id, edges: mapEdgesFor(target.kb_id) });
   }),
 
   http.patch(`${BASE}/map/nodes/:id`, async ({ request, params }) => {
@@ -593,5 +656,4 @@ export const handlers = [
     return HttpResponse.json({ adopted_node_id: fixtures.ids.QA_NODE, message });
   }),
 
-  http.get(`${BASE}/kbs/:id/events`, () => HttpResponse.json({ events: [], cursor: 0 })),
 ];

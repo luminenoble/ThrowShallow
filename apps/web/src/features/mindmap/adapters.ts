@@ -18,6 +18,9 @@ export interface MindMapNodeData extends Record<string, unknown> {
   saving?: boolean;
   branchDirection?: MindMapBranchDirection;
   onSourceJump?: (node: MapNode) => void;
+  hasChildren?: boolean;
+  collapsed?: boolean;
+  onToggleChildren?: (node: MapNode) => void;
 }
 
 export type MindMapFlowNode = Node<MindMapNodeData, 'mindMap'>;

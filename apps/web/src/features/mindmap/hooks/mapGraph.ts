@@ -72,6 +72,33 @@ export function removeMapEdge(graph: MapGraph, edgeId: string): MapGraph {
   };
 }
 
+/**
+ * 返回节点沿有向边覆盖的全部下挂节点。
+ *
+ * 例题、往年题和 QA 沉淀常通过 related/derived_from 挂到知识点；折叠时也应随
+ * 上游知识点隐藏。visited 集合确保网状关系或异常环路不会导致无限遍历。
+ */
+export function getGraphDescendants(edges: MapEdge[], rootId: string): Set<string> {
+  const childrenByParent = new Map<string, string[]>();
+  edges.forEach((edge) => {
+    const children = childrenByParent.get(edge.src) ?? [];
+    children.push(edge.dst);
+    childrenByParent.set(edge.src, children);
+  });
+
+  const descendants = new Set<string>();
+  const visited = new Set<string>([rootId]);
+  const pending = [...(childrenByParent.get(rootId) ?? [])];
+  while (pending.length > 0) {
+    const current = pending.pop()!;
+    if (visited.has(current)) continue;
+    visited.add(current);
+    descendants.add(current);
+    pending.push(...(childrenByParent.get(current) ?? []));
+  }
+  return descendants;
+}
+
 /** 判断添加 parent → child 的 contains 边是否会形成环。 */
 export function wouldCreateContainsCycle(
   edges: MapEdge[],

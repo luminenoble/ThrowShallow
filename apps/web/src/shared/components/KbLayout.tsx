@@ -39,13 +39,14 @@ export function KbLayout() {
   const [navOpen, setNavOpen] = useState(false);
 
   if (loading) return <LoadingState tip="正在加载知识库…" />;
-  if (error instanceof ApiError && error.status === 403) {
+  if (!kb && error instanceof ApiError && error.status === 403) {
     return <ForbiddenState onBack={() => navigate('/kbs')} />;
   }
-  if (error instanceof ApiError && error.status === 404) {
+  if (!kb && error instanceof ApiError && error.status === 404) {
     return <NotFoundState onBack={() => navigate('/kbs')} />;
   }
-  if (error) {
+  // 已有缓存数据时保留当前工作区；后台刷新偶发失败不应中断页面导航。
+  if (!kb && error) {
     return <ErrorState message="知识库加载失败" onRetry={reload} />;
   }
 
