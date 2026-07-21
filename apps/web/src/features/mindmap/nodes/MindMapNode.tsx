@@ -1,6 +1,18 @@
-import { ApartmentOutlined, FileSearchOutlined, PictureOutlined } from '@ant-design/icons';
+import {
+  ApartmentOutlined,
+  BookOutlined,
+  BulbOutlined,
+  CaretDownOutlined,
+  CaretRightOutlined,
+  FileSearchOutlined,
+  FileTextOutlined,
+  PictureOutlined,
+  QuestionCircleOutlined,
+  ReadOutlined,
+} from '@ant-design/icons';
 import { Handle, Position, type NodeProps } from '@xyflow/react';
 import { Button, Space, Tag, Typography, theme } from 'antd';
+import type { ReactNode } from 'react';
 
 import { NODE_TYPE_COLORS, NODE_TYPE_LABELS, NODE_TYPE_SURFACES } from '@/shared/theme';
 
@@ -18,18 +30,32 @@ function plainSummary(summaryMd: string): string {
   return summaryMd.replace(/^#{1,6}\s+.*(?:\r?\n|$)/, '').trim();
 }
 
+const NODE_TYPE_ICONS: Record<string, ReactNode> = {
+  chapter: <BookOutlined />,
+  concept: <BulbOutlined />,
+  example: <ReadOutlined />,
+  exam: <FileTextOutlined />,
+  qa: <QuestionCircleOutlined />,
+};
+
+function qaCount(meta: Record<string, unknown>): number {
+  if (typeof meta.qa_count === 'number' && Number.isFinite(meta.qa_count)) return meta.qa_count;
+  return typeof meta.qa_thread_id === 'string' && meta.qa_thread_id.length > 0 ? 1 : 0;
+}
+
 /** React Flow 自定义节点：展示类型、标题、摘要与溯源入口。 */
-export function MindMapNode({ data, selected, isConnectable }: NodeProps<MindMapFlowNode>) {
+export function MindMapNode({ data, selected, isConnectable, dragging }: NodeProps<MindMapFlowNode>) {
   const { token } = theme.useToken();
-  const { mapNode, focused, saving, onSourceJump } = data;
+  const { mapNode, focused, saving, onSourceJump, hasChildren, collapsed, onToggleChildren } = data;
   const typeColor = NODE_TYPE_COLORS[mapNode.node_type] ?? token.colorPrimary;
-  const highlighted = selected || focused;
+  const highlighted = !dragging && (selected || focused);
   const isChapter = mapNode.node_type === 'chapter';
   const isOverview = mapNode.meta.virtual_root === true;
   const branchDirection = data.branchDirection ?? 'RIGHT';
   const targetPosition = branchDirection === 'LEFT' ? Position.Right : Position.Left;
   const sourcePosition = branchDirection === 'LEFT' ? Position.Left : Position.Right;
   const summary = plainSummary(mapNode.summary_md);
+  const relatedQaCount = qaCount(mapNode.meta);
 
   if (isOverview) {
     return (
@@ -115,7 +141,7 @@ export function MindMapNode({ data, selected, isConnectable }: NodeProps<MindMap
         height: MINDMAP_NODE_HEIGHT,
         padding: token.paddingSM,
         overflow: 'hidden',
-        background: isChapter ? NODE_TYPE_SURFACES.chapter : token.colorBgContainer,
+        background: NODE_TYPE_SURFACES[mapNode.node_type] ?? token.colorBgContainer,
         border: `${highlighted ? 2 : 1}px solid ${
           highlighted ? token.colorPrimary : isChapter ? typeColor : token.colorBorderSecondary
         }`,
@@ -127,6 +153,8 @@ export function MindMapNode({ data, selected, isConnectable }: NodeProps<MindMap
             : 'none',
         boxSizing: 'border-box',
         position: 'relative',
+        cursor: isConnectable ? 'move' : 'default',
+        transition: dragging ? 'none' : 'border-color 160ms ease, box-shadow 160ms ease',
       }}
     >
       <span
@@ -150,17 +178,30 @@ export function MindMapNode({ data, selected, isConnectable }: NodeProps<MindMap
           background: typeColor,
           borderColor: token.colorBgContainer,
           opacity: isConnectable ? 1 : 0.55,
+          cursor: isConnectable ? 'crosshair' : 'default',
         }}
       />
 
       <Space direction="vertical" size={6} style={{ width: '100%' }}>
         <Space size={4} wrap>
           <Tag color={typeColor} style={{ marginInlineEnd: 0 }}>
+            {NODE_TYPE_ICONS[mapNode.node_type]}{' '}
             {NODE_TYPE_LABELS[mapNode.node_type] ?? mapNode.node_type}
           </Tag>
-          <Text type="secondary" style={{ fontSize: token.fontSizeSM }}>
-            v{mapNode.version}
-          </Text>
+          {hasChildren && (
+            <Button
+              className="nodrag nopan"
+              aria-label={collapsed ? '展开章节' : '折叠章节'}
+              icon={collapsed ? <CaretRightOutlined /> : <CaretDownOutlined />}
+              size="small"
+              type="text"
+              style={{ height: 22, paddingInline: 4 }}
+              onClick={(event) => {
+                event.stopPropagation();
+                onToggleChildren?.(mapNode);
+              }}
+            />
+          )}
           {saving && (
             <Text type="secondary" style={{ fontSize: token.fontSizeSM }}>
               保存中…
@@ -207,6 +248,11 @@ export function MindMapNode({ data, selected, isConnectable }: NodeProps<MindMap
               <PictureOutlined /> {mapNode.image_refs.length}
             </Text>
           )}
+          {relatedQaCount > 0 && (
+            <Text type="secondary" style={{ fontSize: token.fontSizeSM }}>
+              <QuestionCircleOutlined /> 问答 {relatedQaCount}
+            </Text>
+          )}
         </Space>
       </Space>
 
@@ -221,6 +267,7 @@ export function MindMapNode({ data, selected, isConnectable }: NodeProps<MindMap
           background: typeColor,
           borderColor: token.colorBgContainer,
           opacity: isConnectable ? 1 : 0.55,
+          cursor: isConnectable ? 'crosshair' : 'default',
         }}
       />
     </div>

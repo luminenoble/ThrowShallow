@@ -186,7 +186,7 @@ bbox 为页面归一化坐标 `[x0, y0, x1, y1]`，null 表示整页。
 | `/internal/compress`（问答期压缩，见下） | POST | EXT | QA |
 | `/internal/chunks/ingest`（问题摄取，见 `qa-ingest.md`） | POST | EXT | QA |
 | `/kbs/{id}/map`（整图/子树） | GET | MAP | UI, QA |
-| `/map/nodes` `/map/nodes/{id}` `/map/edges` | CRUD | MAP | UI, QA |
+| `/map/nodes` `/map/nodes/{id}` `/map/nodes/{id}/merge` `/map/edges` | CRUD；合并节点 | MAP | UI, QA |
 | `/map/nodes/{id}/sources` | GET | MAP | UI |
 | `/kbs/{id}/map/rebuild`（AI 建图，异步任务） | POST | MAP | UI |
 | `/kbs/{id}/qa/threads` `/threads/{id}/messages` | CRUD | QA | UI |
