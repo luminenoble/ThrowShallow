@@ -157,6 +157,10 @@
   border-color: #d8d3ff;
 }
 
+.qa-message-pending {
+  opacity: 0.88;
+}
+
 .qa-stream-pulse {
   width: 7px;
   height: 7px;
@@ -216,6 +220,11 @@
   color: var(--ra-reference);
 }
 
+.qa-citation-preview .qa-ai-source-label {
+  margin-bottom: 0;
+  font-size: 12px;
+}
+
 .qa-adopt-button {
   margin-top: 8px;
   color: var(--ra-primary);
@@ -230,6 +239,11 @@
 
 .qa-adopt-preview .ant-typography:last-child {
   margin-bottom: 0;
+}
+
+.qa-adopt-preview + div .ant-select,
+.ant-modal .ant-select {
+  width: 100%;
 }
 
 .qa-composer {

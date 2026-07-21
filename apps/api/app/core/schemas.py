@@ -8,7 +8,7 @@ from __future__ import annotations
 
 from typing import Any, Generic, Literal, TypeVar
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, model_validator
 
 # ---- 溯源锚点（全系统一等公民）----
 
@@ -24,19 +24,25 @@ class SourceAnchor(BaseModel):
 
 # ---- EXT 产出 ----
 
-ChunkKind = Literal["concept", "example", "exam_question"]
+ChunkKind = Literal["concept", "example", "exam_question", "qa"]
 
 
 class Chunk(BaseModel):
     id: str
     kb_id: str
-    doc_id: str
+    doc_id: str | None
     readable_md: str
     summary: str
     anchors: list[SourceAnchor] = Field(default_factory=list)
     image_refs: list[str] = Field(default_factory=list)
     kind: ChunkKind
     token_len: int
+
+    @model_validator(mode="after")
+    def validate_document_source(self) -> Chunk:
+        if self.kind != "qa" and self.doc_id is None:
+            raise ValueError("非 QA Chunk 必须关联来源文档")
+        return self
 
 
 ImageCategory = Literal["structural", "data", "decorative", "text_only", "unknown"]

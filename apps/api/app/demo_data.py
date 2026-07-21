@@ -78,7 +78,18 @@ def clone_qa() -> dict:
 async def seed_database(session: AsyncSession) -> None:
     """幂等写入演示用户、知识库、成员与 QA 演示数据。"""
     from app.core.security import hash_password
-    from app.models import KbMember, KnowledgeBase, MapNode, QaMessage, QaThread, User
+    from app.models import (
+        Chunk,
+        Document,
+        KbMember,
+        KnowledgeBase,
+        MapEdge,
+        MapNode,
+        Page,
+        QaMessage,
+        QaThread,
+        User,
+    )
 
     for user in kb_fixture["users"]:
         if await session.get(User, user["id"]) is None:
@@ -108,18 +119,35 @@ async def seed_database(session: AsyncSession) -> None:
                 KbMember(kb_id=member["kb_id"], user_id=member["user_id"], role=member["role"])
             )
 
-    # QA fixture 中已有一条已沉淀回答，先写入对应的图谱节点以满足外键。
-    qa_node = next(node for node in map_fixture["nodes"] if node["id"] == ids["QA_NODE"])
-    if await session.get(MapNode, qa_node["id"]) is None:
-        session.add(MapNode(**qa_node))
+    document = documents_fixture["document"]
+    if await session.get(Document, document["id"]) is None:
+        session.add(Document(**document))
+    for page in documents_fixture["pages"]:
+        if await session.get(Page, page["id"]) is None:
+            session.add(Page(**page))
+    for chunk in chunks_fixture:
+        if await session.get(Chunk, chunk["id"]) is None:
+            session.add(Chunk(**chunk))
+
+    for node in map_fixture["nodes"]:
+        if await session.get(MapNode, node["id"]) is None:
+            session.add(MapNode(**node))
+    await session.flush()
+    for edge in map_fixture["edges"]:
+        if await session.get(MapEdge, edge["id"]) is None:
+            session.add(MapEdge(kb_id=DEMO_KB, **edge))
 
     for thread in qa_fixture["threads"]:
         if await session.get(QaThread, thread["id"]) is None:
             session.add(QaThread(**thread))
 
     await session.flush()
+    next_sequence: dict[str, int] = {}
     for message in qa_fixture["messages"]:
         if await session.get(QaMessage, message["id"]) is None:
-            session.add(QaMessage(**message))
+            thread_id = message["thread_id"]
+            sequence_no = next_sequence.get(thread_id, 0) + 1
+            next_sequence[thread_id] = sequence_no
+            session.add(QaMessage(**message, sequence_no=sequence_no))
 
     await session.commit()

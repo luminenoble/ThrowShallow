@@ -96,7 +96,10 @@ async def ask(
         try:
             answer = await orchestrator.answer(kb_id, question, user_id=ctx.user.id)
             await service.finish_assistant(
-                exchange.assistant_message_id, answer.content_md, answer.citations
+                exchange.assistant_message_id,
+                answer.content_md,
+                answer.citations,
+                answer.evidence_chunk_ids,
             )
             for delta in _delta_chunks(answer.content_md):
                 yield _sse("delta", {"text": delta})
@@ -136,8 +139,22 @@ async def ask(
 @router.post("/qa/messages/{message_id}/adopt")
 async def adopt(
     message_id: str,
-    _body: AdoptIn,
-    _ctx: RoleContext = Depends(require_role("editor")),
+    body: AdoptIn,
+    ctx: RoleContext = Depends(require_role("editor")),
     service: QaService = Depends(get_qa_service),
 ) -> dict:
-    return await service.adopt(message_id)
+    result = await service.adopt(message_id, body, ctx.user.id)
+    if result.created:
+        await get_event_bus().emit(
+            result.kb_id,
+            "qa.adopted",
+            {
+                "message_id": message_id,
+                "adopted_node_id": result.adopted_node_id,
+            },
+            actor_id=ctx.user.id,
+        )
+    return {
+        "adopted_node_id": result.adopted_node_id,
+        "message": result.message,
+    }

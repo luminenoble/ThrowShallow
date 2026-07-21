@@ -43,6 +43,11 @@ export function CitationChip({ citation, index, onCitationClick }: CitationChipP
               查看原文（第 {anchor.page_no} 页）
             </Button>
           )}
+          {!anchor && (
+            <Typography.Text type="secondary" className="qa-ai-source-label">
+              AI 生成，无原文出处
+            </Typography.Text>
+          )}
         </>
       )}
     </div>

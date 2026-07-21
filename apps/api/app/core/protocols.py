@@ -6,9 +6,50 @@
 
 from __future__ import annotations
 
+from dataclasses import dataclass
 from typing import Protocol, runtime_checkable
 
-from app.core.schemas import Chunk, CompressedContext, ImageAsset, Subgraph
+from app.core.schemas import Chunk, CompressedContext, ImageAsset, MapNode, SourceAnchor, Subgraph
+
+
+@dataclass(frozen=True)
+class QuestionIngestCommand:
+    idempotency_key: str
+    kb_id: str
+    text: str
+    origin: str
+    thread_id: str
+    question_message_id: str
+    answer_message_id: str
+    cited_chunk_ids: list[str]
+
+
+@dataclass(frozen=True)
+class QuestionIngestResult:
+    chunk_id: str
+    created: bool
+    anchors: list[SourceAnchor]
+    section_id: str | None = None
+
+
+@dataclass(frozen=True)
+class QaNodeCreateCommand:
+    idempotency_key: str
+    kb_id: str
+    title: str
+    summary_md: str
+    qa_chunk_id: str
+    thread_id: str
+    answer_message_id: str
+    created_by: str
+    parent_node_id: str | None = None
+
+
+@dataclass(frozen=True)
+class QaNodeCreateResult:
+    node: MapNode
+    created: bool
+    parent_node_id: str | None
 
 
 @runtime_checkable
@@ -45,6 +86,20 @@ class GraphReader(Protocol):
     """MAP 实现，QA 消费。"""
 
     async def neighborhood(self, node_ids: list[str], hops: int = 1) -> Subgraph: ...
+
+
+@runtime_checkable
+class QuestionIngestor(Protocol):
+    """EXT 实现，QA 在 adopt 时同步调用。"""
+
+    async def ingest_question(self, command: QuestionIngestCommand) -> QuestionIngestResult: ...
+
+
+@runtime_checkable
+class MapWriter(Protocol):
+    """MAP 实现，QA 在 adopt 时幂等创建节点与关系。"""
+
+    async def create_qa_node(self, command: QaNodeCreateCommand) -> QaNodeCreateResult: ...
 
 
 @runtime_checkable

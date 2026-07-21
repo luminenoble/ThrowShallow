@@ -18,6 +18,8 @@ class AskIn(BaseModel):
 
 class AdoptIn(BaseModel):
     parent_node_id: str | None = None
+    title: str | None = None
+    summary_md: str | None = None
 
 
 class QaEvidence(BaseModel):
@@ -30,3 +32,4 @@ class QaEvidence(BaseModel):
 class QaAnswer(BaseModel):
     content_md: str
     citations: list[Citation] = Field(default_factory=list)
+    evidence_chunk_ids: list[str] = Field(default_factory=list)

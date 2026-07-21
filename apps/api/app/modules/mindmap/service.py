@@ -5,7 +5,16 @@
 
 from __future__ import annotations
 
+from sqlalchemy import select
+from sqlalchemy.exc import IntegrityError
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
+
 from app import demo_data
+from app.core.db import async_session_maker
+from app.core.errors import NotFoundError
+from app.core.protocols import QaNodeCreateCommand, QaNodeCreateResult
+from app.core.schemas import MapNode as MapNodeSchema
+from app.models import MapEdge, MapNode
 
 
 class MapStore:
@@ -98,3 +107,155 @@ class MapStore:
 
 
 map_store = MapStore()
+
+
+class DatabaseMapWriter:
+    """持久化 QA 节点与 derived_from 边；同一回答幂等创建。"""
+
+    def __init__(
+        self, session_factory: async_sessionmaker[AsyncSession] = async_session_maker
+    ) -> None:
+        self._sf = session_factory
+
+    async def create_qa_node(self, command: QaNodeCreateCommand) -> QaNodeCreateResult:
+        async with self._sf() as session:
+            existing = await _node_by_idempotency(
+                session, command.kb_id, command.idempotency_key
+            )
+            if existing is not None:
+                parent_id = await _parent_for(session, existing.id)
+                return QaNodeCreateResult(_node_schema(existing), False, parent_id)
+
+            parent = await _resolve_parent(session, command.kb_id, command.parent_node_id)
+            node = MapNode(
+                kb_id=command.kb_id,
+                version=1,
+                title=command.title,
+                summary_md=command.summary_md,
+                node_type="qa",
+                chunk_refs=[command.qa_chunk_id],
+                image_refs=[],
+                meta={
+                    "created_by": command.created_by,
+                    "qa_thread_id": command.thread_id,
+                    "qa_message_id": command.answer_message_id,
+                },
+                idempotency_key=command.idempotency_key,
+            )
+            session.add(node)
+            try:
+                await session.flush()
+                session.add(
+                    MapEdge(
+                        kb_id=command.kb_id,
+                        src=node.id,
+                        dst=parent.id,
+                        relation="derived_from",
+                    )
+                )
+                await session.commit()
+            except IntegrityError:
+                await session.rollback()
+                existing = await _node_by_idempotency(
+                    session, command.kb_id, command.idempotency_key
+                )
+                if existing is None:
+                    raise
+                parent_id = await _parent_for(session, existing.id)
+                return QaNodeCreateResult(_node_schema(existing), False, parent_id)
+
+            await session.refresh(node)
+            demo_data.register_kb(node.id, command.kb_id)
+            return QaNodeCreateResult(_node_schema(node), True, parent.id)
+
+    async def persisted_nodes_for(self, kb_id: str) -> list[MapNode]:
+        async with self._sf() as session:
+            return list(
+                (
+                    await session.execute(
+                        select(MapNode).where(MapNode.kb_id == kb_id).order_by(MapNode.created_at)
+                    )
+                )
+                .scalars()
+                .all()
+            )
+
+    async def persisted_edges_for(self, kb_id: str) -> list[MapEdge]:
+        async with self._sf() as session:
+            return list(
+                (
+                    await session.execute(
+                        select(MapEdge).where(MapEdge.kb_id == kb_id).order_by(MapEdge.created_at)
+                    )
+                )
+                .scalars()
+                .all()
+            )
+
+    async def get_persisted_node(self, node_id: str) -> MapNode | None:
+        async with self._sf() as session:
+            return await session.get(MapNode, node_id)
+
+
+async def _node_by_idempotency(
+    session: AsyncSession, kb_id: str, idempotency_key: str
+) -> MapNode | None:
+    return (
+        await session.execute(
+            select(MapNode).where(
+                MapNode.kb_id == kb_id,
+                MapNode.idempotency_key == idempotency_key,
+            )
+        )
+    ).scalar_one_or_none()
+
+
+async def _resolve_parent(
+    session: AsyncSession, kb_id: str, parent_node_id: str | None
+) -> MapNode:
+    if parent_node_id:
+        parent = await session.get(MapNode, parent_node_id)
+        if parent is None or parent.kb_id != kb_id:
+            raise NotFoundError("挂载节点不存在", code="NODE_NOT_FOUND")
+        return parent
+    parent = (
+        await session.execute(
+            select(MapNode)
+            .where(MapNode.kb_id == kb_id, MapNode.node_type == "chapter")
+            .order_by(MapNode.created_at, MapNode.id)
+            .limit(1)
+        )
+    ).scalar_one_or_none()
+    if parent is None:
+        raise NotFoundError("图谱中没有可挂载节点", code="NODE_PARENT_NOT_FOUND")
+    return parent
+
+
+async def _parent_for(session: AsyncSession, node_id: str) -> str | None:
+    return await session.scalar(
+        select(MapEdge.dst).where(
+            MapEdge.src == node_id,
+            MapEdge.relation == "derived_from",
+        )
+    )
+
+
+def _node_schema(node: MapNode) -> MapNodeSchema:
+    return MapNodeSchema(
+        id=node.id,
+        kb_id=node.kb_id,
+        version=node.version,
+        title=node.title,
+        summary_md=node.summary_md,
+        node_type=node.node_type,
+        chunk_refs=node.chunk_refs or [],
+        image_refs=node.image_refs or [],
+        meta=node.meta or {},
+    )
+
+
+_map_writer = DatabaseMapWriter()
+
+
+def get_map_writer() -> DatabaseMapWriter:
+    return _map_writer

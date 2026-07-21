@@ -12,9 +12,11 @@ import type { Paginated, QaMessage, QaThread, SourceAnchor } from '@/shared/api/
 import { useApiClient, useAuth } from '@/shared/hooks';
 
 import { AdoptDialog } from './AdoptDialog';
+import type { AdoptValues } from './AdoptDialog';
 import { CitationText } from './CitationChip';
 import { ThreadList } from './ThreadList';
 import { useAskStream } from './hooks/useAskStream';
+import { questionForAnswer, shouldShowPendingQuestion, type PendingQuestion } from './messageOrder';
 import './QaPanel.css';
 
 export interface QaPanelProps {
@@ -35,6 +37,7 @@ export function QaPanel({ kbId, onCitationClick, onAdopted }: QaPanelProps) {
   const [activeThreadId, setActiveThreadId] = useState<string>();
   const [newConversation, setNewConversation] = useState(false);
   const [question, setQuestion] = useState('');
+  const [pendingQuestion, setPendingQuestion] = useState<PendingQuestion>();
   const [adoptMessage, setAdoptMessage] = useState<QaMessage>();
   const messageEndRef = useRef<HTMLDivElement>(null);
 
@@ -58,6 +61,8 @@ export function QaPanel({ kbId, onCitationClick, onAdopted }: QaPanelProps) {
     enabled: Boolean(effectiveThreadId),
     queryFn: () => client.request<Paginated<QaMessage>>(`/threads/${effectiveThreadId!}/messages`),
   });
+  const messageItems = messages.data?.items ?? [];
+  const showPendingQuestion = shouldShowPendingQuestion(pendingQuestion, messageItems);
 
   const handleStreamComplete = useCallback(
     ({ threadId }: { threadId?: string }) => {
@@ -78,18 +83,26 @@ export function QaPanel({ kbId, onCitationClick, onAdopted }: QaPanelProps) {
   });
 
   const adopt = useMutation({
-    mutationFn: ({ messageId, parentNodeId }: { messageId: string; parentNodeId?: string }) =>
+    mutationFn: ({ messageId, values }: { messageId: string; values: AdoptValues }) =>
       client.request<{ adopted_node_id: string }>(`/qa/messages/${messageId}/adopt`, {
         method: 'POST',
-        body: { parent_node_id: parentNodeId },
+        body: {
+          parent_node_id: values.parentNodeId,
+          title: values.title,
+          summary_md: values.summaryMd,
+        },
       }),
-    onSuccess: (result) => {
+    onSuccess: async (result) => {
       messageApi.success('回答已沉淀到图谱');
       setAdoptMessage(undefined);
       adopt.reset();
-      if (effectiveThreadId) {
-        void queryClient.invalidateQueries({ queryKey: ['messages', effectiveThreadId] });
-      }
+      await Promise.all([
+        effectiveThreadId
+          ? queryClient.invalidateQueries({ queryKey: ['messages', effectiveThreadId] })
+          : Promise.resolve(),
+        queryClient.invalidateQueries({ queryKey: ['map', kbId] }),
+        queryClient.invalidateQueries({ queryKey: ['map-node', result.adopted_node_id] }),
+      ]);
       onAdopted?.(result.adopted_node_id);
     },
   });
@@ -99,6 +112,7 @@ export function QaPanel({ kbId, onCitationClick, onAdopted }: QaPanelProps) {
     [messages.data?.items, stream.messageId],
   );
   const showStreamMessage = Boolean(stream.content) && !persistedStream;
+  const adoptQuestion = adoptMessage ? questionForAnswer(messageItems, adoptMessage.id) : undefined;
 
   useEffect(() => {
     messageEndRef.current?.scrollIntoView({ block: 'end' });
@@ -106,12 +120,14 @@ export function QaPanel({ kbId, onCitationClick, onAdopted }: QaPanelProps) {
 
   const selectThread = (threadId: string) => {
     stream.reset();
+    setPendingQuestion(undefined);
     setNewConversation(false);
     setActiveThreadId(threadId);
   };
 
   const startNewConversation = () => {
     stream.reset();
+    setPendingQuestion(undefined);
     setActiveThreadId(undefined);
     setNewConversation(true);
     setQuestion('');
@@ -121,6 +137,7 @@ export function QaPanel({ kbId, onCitationClick, onAdopted }: QaPanelProps) {
     const value = question.trim();
     if (!value || stream.busy || threadReadOnly) return;
     setQuestion('');
+    setPendingQuestion({ content: value, initialMessageCount: messageItems.length });
     await stream.ask({ question: value, threadId: effectiveThreadId });
   };
 
@@ -172,13 +189,13 @@ export function QaPanel({ kbId, onCitationClick, onAdopted }: QaPanelProps) {
                 description={readableError(messages.error)}
                 action={<Button onClick={() => void messages.refetch()}>重试</Button>}
               />
-            ) : (messages.data?.items.length ?? 0) === 0 && !showStreamMessage ? (
+            ) : messageItems.length === 0 && !showStreamMessage && !showPendingQuestion ? (
               <Empty
                 image={Empty.PRESENTED_IMAGE_SIMPLE}
                 description="提出一个问题，回答会引用可回跳的图谱节点"
               />
             ) : (
-              messages.data?.items.map((item) => (
+              messageItems.map((item) => (
                 <article key={item.id} className={`qa-message qa-message-${item.role}`}>
                   <div className="qa-message-author">
                     {item.role === 'user' ? '我' : 'AI'}
@@ -209,6 +226,13 @@ export function QaPanel({ kbId, onCitationClick, onAdopted }: QaPanelProps) {
                   )}
                 </article>
               ))
+            )}
+
+            {showPendingQuestion && pendingQuestion && (
+              <article className="qa-message qa-message-user qa-message-pending">
+                <div className="qa-message-author">我</div>
+                <div className="qa-message-content">{pendingQuestion.content}</div>
+              </article>
             )}
 
             {showStreamMessage && (
@@ -295,15 +319,17 @@ export function QaPanel({ kbId, onCitationClick, onAdopted }: QaPanelProps) {
 
       <AdoptDialog
         open={Boolean(adoptMessage)}
+        kbId={kbId}
         message={adoptMessage}
+        question={adoptQuestion}
         loading={adopt.isPending}
         error={adopt.error ? readableError(adopt.error) : undefined}
         onCancel={() => {
           setAdoptMessage(undefined);
           adopt.reset();
         }}
-        onConfirm={(parentNodeId) => {
-          if (adoptMessage) adopt.mutate({ messageId: adoptMessage.id, parentNodeId });
+        onConfirm={(values) => {
+          if (adoptMessage) adopt.mutate({ messageId: adoptMessage.id, values });
         }}
       />
     </section>

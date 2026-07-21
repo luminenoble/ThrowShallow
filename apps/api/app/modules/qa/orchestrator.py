@@ -42,9 +42,14 @@ class FixtureRetriever:
         self, kb_id: str, query: str, k: int, kinds: list[str] | None = None
     ) -> list[Chunk]:
         terms = _query_terms(query)
+        selected_kinds = set(kinds) if kinds is not None else {
+            "concept",
+            "example",
+            "exam_question",
+        }
         scored: list[tuple[int, dict]] = []
         for raw in chunks_fixture:
-            if raw["kb_id"] != kb_id or (kinds and raw["kind"] not in kinds):
+            if raw["kb_id"] != kb_id or raw["kind"] not in selected_kinds:
                 continue
             haystack = f"{raw['summary']}\n{raw['readable_md']}".lower()
             score = sum(1 for term in terms if term in haystack)
@@ -220,12 +225,14 @@ def validate_citations(content: str, evidence: Sequence[QaEvidence]) -> QaAnswer
     """剔除候选集外引用；有内容却没有合法引用时降级为“资料中未覆盖”。"""
 
     allowed: dict[str, list[SourceAnchor]] = {}
+    evidence_chunks: dict[str, list[str]] = {}
     for item in evidence:
         anchors = _dedupe_anchors(
             anchor for chunk in item.chunks for anchor in chunk.anchors
         )
         if anchors:
             allowed[item.node.id] = anchors
+            evidence_chunks[item.node.id] = [chunk.id for chunk in item.chunks]
 
     citation_ids: list[str] = []
 
@@ -245,9 +252,15 @@ def validate_citations(content: str, evidence: Sequence[QaEvidence]) -> QaAnswer
     if not sanitized or not citation_ids:
         logger.warning("QA 回答没有合法引用，降级为未覆盖")
         return QaAnswer(content_md=UNCOVERED_ANSWER)
+    used_chunk_ids = list(
+        dict.fromkeys(
+            chunk_id for node_id in citation_ids for chunk_id in evidence_chunks[node_id]
+        )
+    )
     return QaAnswer(
         content_md=sanitized,
         citations=[Citation(node_id=node_id, anchors=allowed[node_id]) for node_id in citation_ids],
+        evidence_chunk_ids=used_chunk_ids,
     )
 
 
@@ -326,4 +339,3 @@ _orchestrator = _build_default_orchestrator()
 
 def get_qa_orchestrator() -> QaOrchestrator:
     return _orchestrator
-

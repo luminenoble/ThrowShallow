@@ -5,11 +5,20 @@ from __future__ import annotations
 import base64
 from typing import Any
 
-from fastapi import APIRouter, BackgroundTasks, Depends, File, Response, UploadFile
-from pydantic import BaseModel
+from fastapi import APIRouter, BackgroundTasks, Depends, File, Query, Response, UploadFile
+from pydantic import BaseModel, Field
+from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.db import get_session
 from app.core.errors import NotFoundError
-from app.core.rbac import RoleContext, get_current_user, register_kb_resolver, require_role
+from app.core.protocols import QuestionIngestCommand
+from app.core.rbac import (
+    RoleContext,
+    assert_member,
+    get_current_user,
+    register_kb_resolver,
+    require_role,
+)
 from app.core.schemas import Chunk, CompressedContext, ImageAsset
 from app.core.tasks import TaskContext, get_task_service
 from app.demo_data import (
@@ -20,6 +29,7 @@ from app.demo_data import (
     kb_of,
 )
 from app.models import User
+from app.modules.extraction.service import get_question_ingestor
 
 router = APIRouter(tags=["extraction"])
 
@@ -41,6 +51,22 @@ class CompressIn(BaseModel):
     query: str
     chunks: list[dict[str, Any]]
     token_budget: int = 1024
+
+
+class QuestionProvenanceIn(BaseModel):
+    origin: str
+    thread_id: str
+    message_id: str
+    answer_message_id: str
+    cited_chunk_ids: list[str] = Field(default_factory=list)
+
+
+class QuestionIngestIn(BaseModel):
+    idempotency_key: str
+    kb_id: str
+    text: str
+    kind: str
+    provenance: QuestionProvenanceIn
 
 
 def _docs_for(kb_id: str) -> list[dict]:
@@ -98,18 +124,51 @@ async def list_chunks(doc_id: str, ctx: RoleContext = Depends(require_role("view
 
 @router.get("/kbs/{kb_id}/chunks/search")
 async def search_chunks(
-    kb_id: str, q: str = "", k: int = 5, ctx: RoleContext = Depends(require_role("viewer"))
+    kb_id: str,
+    q: str = "",
+    k: int = 5,
+    kinds: list[str] | None = Query(default=None),
+    ctx: RoleContext = Depends(require_role("viewer")),
 ) -> dict:
-    pool = [c for c in chunks_fixture if c["kb_id"] == kb_id]
-    if q:
-        needle = q.lower()
-        pool = [
-            c
-            for c in pool
-            if needle in c["readable_md"].lower() or needle in c["summary"].lower()
-        ] or pool
-    items = [Chunk(**c).model_dump() for c in pool[:k]]
+    del ctx
+    items = [
+        chunk.model_dump(mode="json")
+        for chunk in await get_question_ingestor().search(kb_id, q, k, kinds)
+    ]
     return {"items": items, "total": len(items)}
+
+
+@router.post("/internal/chunks/ingest")
+async def ingest_question_chunk(
+    body: QuestionIngestIn,
+    response: Response,
+    user: User = Depends(get_current_user),
+    session: AsyncSession = Depends(get_session),
+) -> dict:
+    await assert_member(session, body.kb_id, user.id, "editor")
+    if body.kind != "qa":
+        from app.core.errors import ValidationFailed
+
+        raise ValidationFailed("内部问题摄取仅支持 kind=qa", code="VALIDATION_CHUNK_KIND")
+    result = await get_question_ingestor().ingest_question(
+        QuestionIngestCommand(
+            idempotency_key=body.idempotency_key,
+            kb_id=body.kb_id,
+            text=body.text,
+            origin=body.provenance.origin,
+            thread_id=body.provenance.thread_id,
+            question_message_id=body.provenance.message_id,
+            answer_message_id=body.provenance.answer_message_id,
+            cited_chunk_ids=body.provenance.cited_chunk_ids,
+        )
+    )
+    response.status_code = 201 if result.created else 200
+    return {
+        "chunk_id": result.chunk_id,
+        "created": result.created,
+        "anchors": [anchor.model_dump(mode="json") for anchor in result.anchors],
+        "attachment": {"section_id": result.section_id, "score": None},
+    }
 
 
 @router.get("/pages/{page_id}/render")

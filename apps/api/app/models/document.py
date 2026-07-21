@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from pgvector.sqlalchemy import Vector
-from sqlalchemy import JSON, ForeignKey, Integer, String, Text
+from sqlalchemy import JSON, ForeignKey, Integer, String, Text, UniqueConstraint
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.core.config import get_settings
@@ -39,10 +39,15 @@ class Page(Base, TimestampMixin):
 
 class Chunk(Base, TimestampMixin):
     __tablename__ = "chunks"
+    __table_args__ = (
+        UniqueConstraint("kb_id", "idempotency_key", name="uq_chunks_kb_idempotency_key"),
+    )
 
     id: Mapped[str] = mapped_column(String, primary_key=True, default=new_uuid)
     kb_id: Mapped[str] = mapped_column(ForeignKey("knowledge_bases.id"), index=True)
-    doc_id: Mapped[str] = mapped_column(ForeignKey("documents.id"), index=True)
+    doc_id: Mapped[str | None] = mapped_column(
+        ForeignKey("documents.id"), index=True, nullable=True
+    )
     readable_md: Mapped[str] = mapped_column(Text)
     summary: Mapped[str] = mapped_column(Text, default="")
     anchors: Mapped[list] = mapped_column(JSON, default=list)
@@ -52,6 +57,8 @@ class Chunk(Base, TimestampMixin):
     embedding: Mapped[list[float] | None] = mapped_column(
         Vector(_EMBED_DIM).with_variant(JSON(), "sqlite"), nullable=True
     )
+    idempotency_key: Mapped[str | None] = mapped_column(String, nullable=True)
+    provenance: Mapped[dict] = mapped_column(JSON, default=dict)
 
 
 class ImageAsset(Base, TimestampMixin):

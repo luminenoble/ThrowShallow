@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from sqlalchemy import JSON, BigInteger, ForeignKey, Integer, String, Text
+from sqlalchemy import JSON, BigInteger, ForeignKey, Integer, String, Text, UniqueConstraint
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.core.db import Base, TimestampMixin, new_uuid
@@ -10,6 +10,9 @@ from app.core.db import Base, TimestampMixin, new_uuid
 
 class MapNode(Base, TimestampMixin):
     __tablename__ = "map_nodes"
+    __table_args__ = (
+        UniqueConstraint("kb_id", "idempotency_key", name="uq_map_nodes_kb_idempotency_key"),
+    )
 
     id: Mapped[str] = mapped_column(String, primary_key=True, default=new_uuid)
     kb_id: Mapped[str] = mapped_column(ForeignKey("knowledge_bases.id"), index=True)
@@ -21,6 +24,7 @@ class MapNode(Base, TimestampMixin):
     image_refs: Mapped[list] = mapped_column(JSON, default=list)
     meta: Mapped[dict] = mapped_column(JSON, default=dict)
     position: Mapped[dict | None] = mapped_column(JSON, nullable=True)
+    idempotency_key: Mapped[str | None] = mapped_column(String, nullable=True)
 
 
 class MapEdge(Base, TimestampMixin):
