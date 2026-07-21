@@ -11,7 +11,7 @@
 |---|---|---|---|---|
 | L2 证据模态弱标签 | MMLongBench-Doc（`yubo2333/MMLongBench-Doc`，非 gated） | 每题 `evidence_sources`+`evidence_pages` → 页级「需看图」弱标签 | 零 | **已跑**（本机，134/135 PDF） |
 | L3 反事实图遮蔽 | MMLongBench-Doc（同上） | 整页 vs 遮内嵌图，VLM 答案是否翻转 → 图的**效用**金标 | 跑 VLM | **已跑**（MiniMax-M3，60 页抽样） |
-| L1 纯类别子集 | SlideVQA（`NTT-hil-insight/SlideVQA`，**gated**） | 页内元素类别 → needs_vlm / text_only | 零 | 待接入（需 HF token + 接受 NTT 许可，见下） |
+| L1 逐区域类别 | DocLayNet（`pierreguillou/DocLayNet-small`，非 gated） | 逐区域类别框 Picture/Table=needs_vlm、文本类=text_only | 零 | **已跑**（train 691 页 / 8835 区域） |
 
 > 复用即真实：评测直接 import `pipeline/image_gate.py` 的 `iter_page_images`/`classify`/`ImageFeatures`，
 > 测的就是线上摄取期门控，不重实现。脚本 `scripts/eval_image_gate.py` 按文件路径直载该模块，
@@ -108,20 +108,57 @@ uv run --with pyarrow python scripts/eval_image_gate.py l2 \
 - **12/1580 条证据页越界**被丢弃（跨版本页码/坏引用），量小不影响结论。
 - **缺 1 个 PDF**：`mi_phone.pdf` 仓库 LFS 指针尺寸不一致下载失败，用 134/135 doc，聚合指标影响可忽略。
 
-## L1：SlideVQA 纯类别子集（待接入）
+## L1：DocLayNet 逐区域类别（已跑）
 
-SlideVQA 为 **gated** 数据集（NTT 评估许可）。数据 blob 需登录 + 接受许可才能下；文件清单可读但
-README 未暴露列 schema，**类别字段名待核实**——不臆测。接入步骤：
+### 为何不用 SlideVQA
+
+原计划用 SlideVQA，但拿到 HF token 接入后核验其真实 schema：只有 `deck_name`、`page_1..20`
+（整页幻灯 JPEG 字节）、`question/answer/evidence_pages`——**没有任何元素类别标注**
+（早期设想的 `Diagram/Figure/Table/Obj-text/Image` 并不存在），且幻灯是整页栅格图、不匹配
+「PDF 内嵌图」这一门控决策面（喂进去几乎全判 pending，无区分度）。故改用 **DocLayNet**：
+真实 PDF 页 + 逐区域类别框，正是 L1「逐元素分类」所需。
+
+### 方法
+
+`pierreguillou/DocLayNet-small`（非 gated，单 zip 380MB，每页含 PDF+标注 JSON）。逐区域取类别框：
+`Picture/Table` 记 needs_vlm 金标、8 类文本记 text_only、`Formula` 歧义排除。对每个区域用**线上门控
+纯函数**算特征——`area_ratio`（框/页）、`text_overlap`（复用真 PDF `get_text("words")` 文字层）、
+`std/dominant`（pymupdf 渲染该区域像素）——喂 `classify`，得预测 skip/pending，与金标交叉出混淆矩阵。
+
+标注去重：DocLayNet 的 `form` 每条是一「行」、共享其所属块的 `box`，须按 `id_box` 去重到块级
+（否则多行段落/表被重复计数）——已加处理。
+
+### 结果（DocLayNet-small train，691 页 / 8835 区域 / 478 图+表，默认阈值）
+
+| 指标 | 值 | 含义 |
+|---|---|---|
+| needs_vlm 召回 | 0.586 | 图/表被正确路由到 pending 的比例 |
+| **大区域召回（≥5% 页）** | **0.741** | 滤掉小图标/logo 后的图/表召回（较公允的首要指标） |
+| Picture 召回 | 0.478 | 含大量小图标/logo（多为装饰，门控跳掉多属正确） |
+| Table 召回 | 0.667 | |
+| precision | 0.219 | 偏低，见下「口径提醒」 |
+
+各类别 pending 率（越高越倾向送 VLM）：Table 0.67、Picture 0.48、Text 0.19、List-item 0.09、
+Caption 0.13、Title/Section-header/Page-header/footer/Footnote 近 0（文本/版式正确跳过）。
+
+### 结论与口径提醒
+
+- **substantive 图/表召回 ~0.74**，误跳约 1/4，与 L2（硬误跳 8.7%）/L3（金标误跳 5/30）方向一致：
+  门控保得住大图，漏的主要是小面积与**近纯色/白底为主**的区域（Picture 原始召回仅 0.48 正是被
+  白底小图标拉低，`dominant_ratio≈0.96` 命中近纯色规则）——再次指向放松 `SOLID_*`。
+- **precision 0.219 偏低是口径使然，非门控失败**：L1 把文本区域也喂给门控，而线上门控**只对
+  PDF 内嵌栅格图决策、永不面对文本块**；文本块里约 19% text_overlap 落在 0.66–0.69（略低于 0.7
+  阈值）→ 漏判 pending 成 FP。这是「若把文本当图喂」的悲观视角，生产不发生。故 L1 以**召回**为准，
+  precision 仅作参考；真效用判据以 L3 为准。
+- L1 是三者里最弱的证据（分类指标本就最低优先级），价值在于用真实版面类别**独立佐证**了 L2/L3 的
+  同一结论：近纯色/小面积规则是误跳主因。
+
+### 复现
 
 ```bash
-huggingface-cli login          # 需 HF token
-# 浏览器在 huggingface.co/datasets/NTT-hil-insight/SlideVQA 接受许可
-uv run --with pyarrow python scripts/eval_image_gate.py l1 --dataset-root <snapshot>/data
+uv run python scripts/eval_image_gate.py l1 --split train   # 自动下载 DocLayNet-small
+# --split test/val 更小更快；--limit N 只跑前 N 页
 ```
-
-`l1` 模式先打印真实列名与样例；确认承载「元素类别（Diagram/Figure/Table/Obj-text/Image 之类）」
-的字段后，再在本文定 L1 标签映射（`Diagram/Figure/Table→needs_vlm`、`Obj-text→text_only`，
-排除歧义的 `Image`），产出图级混淆矩阵 + P/R/F1。L1 只补最低优先级的分类指标，故排在 L2 之后。
 
 ## L3：反事实图遮蔽（VLM 金标，已跑）
 

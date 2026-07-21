@@ -86,11 +86,14 @@ pnpm contracts:gen                # 重新生成 OpenAPI + TS 类型（改了端
   `MINIMAX_CN_API_KEY`，`https://api.minimaxi.com/v1` OpenAI 兼容、vision 已验证）。整页 vs 遮内嵌图
   反事实，60 页抽样：门控整页跳空的视觉页 **5/30(16.7%) 确认真误跳**、25/30 良性；保留侧 ~37% 当场有用。
   凭据只经环境变量、不入库。
-- **L1 纯类别子集（零调用）——待接入**：SlideVQA(`NTT-hil-insight/SlideVQA`) 为 **gated**，需 HF token +
-  接受 NTT 许可；`l1` 模式先打印真实列名再定类别字段映射（勿臆测）。只补最低优先级分类 P/R/F1。
+- **L1 逐区域类别（零调用）——已跑**：原 SlideVQA 经核验无元素类别标注、不匹配内嵌图门控，改用
+  **DocLayNet**(`pierreguillou/DocLayNet-small`，非 gated)。train 691 页/8835 区域：substantive 图/表
+  召回 0.741、Picture 原始召回 0.478 被白底小图标拉低；precision 0.219 是「把文本喂门控」的悲观口径
+  （生产只对内嵌图决策），以召回为准。独立佐证 L2/L3：近纯色/小面积规则是误跳主因。
 
-> 注：原指南里的仓库 ID 有误——正确为 `yubo2333/MMLongBench-Doc`（非 `mayubo2333/…`）、
-> `NTT-hil-insight/SlideVQA`（非 `nttmdlab-nlp/…`）。门控纯逻辑已从 `images.py` 抽到 `image_gate.py`。
+> 注：MMLongBench-Doc 正确 ID 为 `yubo2333/MMLongBench-Doc`（非 `mayubo2333/…`）。SlideVQA
+> （`NTT-hil-insight/SlideVQA`，gated）经核验无元素类别标注、不适配，L1 已改用 DocLayNet。
+> 门控纯逻辑已从 `images.py` 抽到 `image_gate.py`。三路线复现与口径全在 `ext-image-gate-eval.md`。
 
 ## 文档索引（EXT 相关）
 

@@ -551,26 +551,208 @@ def cmd_l2(args) -> None:
     print(report)
 
 
-def cmd_l1(args) -> None:
-    """SlideVQA（gated）：先做 schema introspection，确认类别字段后再定映射。"""
-    if not args.dataset_root:
-        print(
-            "SlideVQA 为 gated 数据集（NTT 许可）。步骤：\n"
-            "  1) huggingface-cli login，并在数据集页 NTT-hil-insight/SlideVQA 接受许可\n"
-            "  2) snapshot_download('NTT-hil-insight/SlideVQA', repo_type='dataset')\n"
-            "  3) 复跑：... l1 --dataset-root <snapshot>/data\n"
-            "本模式会打印真实列名，据此确认『类别字段』后再在文档定 L1 映射（勿臆测字段名）。",
-            file=sys.stderr,
+# --------------------------------------------------------------------------- #
+# L1：DocLayNet 逐区域类别 → 门控分类 P/R/F1
+# --------------------------------------------------------------------------- #
+# 说明：原计划的 SlideVQA 经核验只有整页幻灯图 + QA + evidence_pages，**无元素类别标注**，
+# 且幻灯是整页栅格图、不匹配「PDF 内嵌图」门控。改用 DocLayNet（真实 PDF 页 + 逐区域类别框）。
+DLN_VISUAL = {"Picture", "Table"}  # needs_vlm 金标
+DLN_TEXT = {
+    "Text", "Title", "Section-header", "List-item",
+    "Caption", "Page-header", "Page-footer", "Footnote",
+}  # text_only 金标
+DLN_EXCLUDE = {"Formula"}  # 歧义类，排除（视觉/文本皆可）
+
+
+def resolve_doclaynet(zip_path: str | None) -> Path:
+    if zip_path:
+        return Path(zip_path).expanduser()
+    from huggingface_hub import hf_hub_download
+
+    return Path(
+        hf_hub_download(
+            "pierreguillou/DocLayNet-small", "data/dataset_small.zip", repo_type="dataset"
         )
-        sys.exit(2)
-    files = sorted(Path(args.dataset_root).glob("*.parquet"))[: args.limit_files or 1]
-    if not files:
-        sys.exit(f"未找到 parquet：{args.dataset_root}")
-    rows = read_parquet_rows(str(files[0]))
-    print(f"文件 {files[0].name}  行数(本片) {len(rows)}")
-    if rows:
-        print("列：", list(rows[0].keys()))
-        print("首行样例：", json.dumps(rows[0], ensure_ascii=False, default=str)[:1500])
+    )
+
+
+def _l1_page_records(gate, pdf_bytes: bytes, ann: dict) -> list[dict]:
+    """逐区域算门控特征（复用真 PDF 文字层 + pymupdf 渲染像素）→ classify。"""
+    md = ann["metadata"]
+    cw, ch = md["coco_width"], md["coco_height"]
+    page_area = cw * ch
+    recs: list[dict] = []
+    with pymupdf.open(stream=pdf_bytes, filetype="pdf") as pdf:
+        page = pdf[0]
+        pr = page.rect
+        sx, sy = cw / max(pr.width, 1e-6), ch / max(pr.height, 1e-6)
+        # 真实 PDF 文字层 → 缩放到 coco 坐标，作 text_overlap 的「文字层」
+        words = [
+            (w[0] * sx, w[1] * sy, w[2] * sx, w[3] * sy) for w in page.get_text("words")
+        ]
+        seen: set = set()  # form 每条是一「行」、共享其所属 block 的 box，按 id_box 去重到块级
+        for b in ann["form"]:
+            cat = b["category"]
+            if cat in DLN_EXCLUDE or cat not in (DLN_VISUAL | DLN_TEXT):
+                continue
+            bid = b.get("id_box")
+            if bid in seen:
+                continue
+            seen.add(bid)
+            x, y, w, h = b["box"]  # coco 坐标 [x,y,宽,高]
+            rect = pymupdf.Rect(x, y, x + w, y + h)
+            area_ratio = (w * h) / max(page_area, 1e-6)
+            text_overlap = gate._text_overlap(words, rect)
+            rect_pdf = pymupdf.Rect(x / sx, y / sy, (x + w) / sx, (y + h) / sy)
+            try:
+                pix = page.get_pixmap(matrix=pymupdf.Matrix(2, 2), clip=rect_pdf)
+                std, dom = (
+                    gate._visual_complexity(pix) if pix.width and pix.height else (1.0, 0.0)
+                )
+            except Exception:  # noqa: BLE001
+                std, dom = 1.0, 0.0
+            feats = gate.ImageFeatures(area_ratio, text_overlap, std, dom, md.get("page_no", 1))
+            _, vlm_status = gate.classify(feats)
+            recs.append(
+                {
+                    "category": cat,
+                    "gold": "needs_vlm" if cat in DLN_VISUAL else "text_only",
+                    "pred": "needs_vlm" if vlm_status == "pending" else "skip",
+                    "area_ratio": round(area_ratio, 4),
+                    "text_overlap": round(text_overlap, 4),
+                    "std": round(std, 4),
+                    "dom": round(dom, 4),
+                }
+            )
+    return recs
+
+
+def _l1_metrics(records: list[dict]) -> dict:
+    tp = sum(1 for r in records if r["gold"] == "needs_vlm" and r["pred"] == "needs_vlm")
+    fn = sum(1 for r in records if r["gold"] == "needs_vlm" and r["pred"] == "skip")
+    fp = sum(1 for r in records if r["gold"] == "text_only" and r["pred"] == "needs_vlm")
+    tn = sum(1 for r in records if r["gold"] == "text_only" and r["pred"] == "skip")
+
+    def _r(n, d):
+        return n / d if d else float("nan")
+
+    prec, rec = _r(tp, tp + fp), _r(tp, tp + fn)
+    ok = prec == prec and rec == rec and (prec + rec)  # 非 nan 且分母非 0
+    f1 = _r(2 * prec * rec, prec + rec) if ok else float("nan")
+    bycat: dict[str, list] = defaultdict(lambda: [0, 0])  # [总数, pending 数]
+    for r in records:
+        bycat[r["category"]][0] += 1
+        if r["pred"] == "needs_vlm":
+            bycat[r["category"]][1] += 1
+    return {
+        "n_regions": len(records),
+        "confusion": {"tp": tp, "fn": fn, "fp": fp, "tn": tn},
+        "needs_vlm_precision": prec,
+        "needs_vlm_recall": rec,  # = 1 - 图/表被误跳率（首要）
+        "needs_vlm_f1": f1,
+        "false_skip_rate_visual": _r(fn, tp + fn),  # 图/表被门控跳掉的比例
+        "picture_recall": _r(
+            sum(1 for r in records if r["category"] == "Picture" and r["pred"] == "needs_vlm"),
+            sum(1 for r in records if r["category"] == "Picture"),
+        ),
+        "table_recall": _r(
+            sum(1 for r in records if r["category"] == "Table" and r["pred"] == "needs_vlm"),
+            sum(1 for r in records if r["category"] == "Table"),
+        ),
+        # 只算「大区域」（area≥0.05），滤掉多为装饰的小图标/logo，更贴近真图/表
+        "needs_vlm_recall_large": _r(
+            sum(
+                1 for r in records
+                if r["gold"] == "needs_vlm" and r["area_ratio"] >= 0.05 and r["pred"] == "needs_vlm"
+            ),
+            sum(1 for r in records if r["gold"] == "needs_vlm" and r["area_ratio"] >= 0.05),
+        ),
+        "pending_rate_by_category": {k: _r(v[1], v[0]) for k, v in sorted(bycat.items())},
+    }
+
+
+def render_l1_report(meta: dict, m: dict) -> str:
+    c = m["confusion"]
+    L = ["# 图片门控 L1 评测报告（DocLayNet 逐区域类别 → 门控分类）\n"]
+    L.append(
+        "> 自动生成。DocLayNet 真实 PDF 页的逐区域类别框做金标：Picture/Table=needs_vlm、"
+        "文本类=text_only（Formula 歧义排除）。对每区域用**真 PDF 文字层**算 text_overlap、"
+        "pymupdf 渲染算像素复杂度，喂线上 classify，产出分类混淆矩阵。\n"
+    )
+    L.append("## 数据\n")
+    for k, v in meta.items():
+        L.append(f"- {k}：{v}")
+    L.append("")
+    L.append("## needs_vlm（Picture/Table）分类指标\n")
+    L.append("| 指标 | 值 | 含义 |")
+    L.append("|---|---|---|")
+    L.append(f"| 召回 recall | {_fmt(m['needs_vlm_recall'])} | 图/表正确送 pending 占比（首要） |")
+    L.append(f"| 图/表误跳率 | {_fmt(m['false_skip_rate_visual'])} | =1−召回；被错跳占比 |")
+    L.append(f"| 精确 precision | {_fmt(m['needs_vlm_precision'])} | pending 里真为图/表占比 |")
+    L.append(f"| F1 | {_fmt(m['needs_vlm_f1'])} | |")
+    L.append(f"| Picture 召回 | {_fmt(m['picture_recall'])} | 纯图（含小图标，偏低） |")
+    L.append(f"| Table 召回 | {_fmt(m['table_recall'])} | 表（多文字密集，见下） |")
+    L.append(f"| 大区域召回(≥5%页) | {_fmt(m['needs_vlm_recall_large'])} | 滤小装饰图，较公允 |")
+    L.append("")
+    L.append(
+        f"混淆：TP={c['tp']} FN={c['fn']}（误跳）FP={c['fp']} TN={c['tn']}；"
+        f"区域总数 {m['n_regions']}。\n"
+    )
+    L.append("## 各类别 pending 率（越高越倾向送 VLM）\n")
+    L.append("| 类别 | pending 率 |")
+    L.append("|---|---|")
+    for k, v in m["pending_rate_by_category"].items():
+        L.append(f"| {k} | {_fmt(v)} |")
+    L.append("")
+    return "\n".join(L)
+
+
+def cmd_l1(args) -> None:
+    """DocLayNet 逐区域类别 → 门控分类 P/R/F1（原 SlideVQA 无类别标注，见文档）。"""
+    import zipfile
+
+    gate = load_gate()
+    zp = resolve_doclaynet(args.zip)
+    z = zipfile.ZipFile(zp)
+    anns = sorted(
+        n for n in z.namelist()
+        if n.endswith(".json") and f"/{args.split}/annotations/" in n
+    )
+    if not anns:
+        sys.exit(f"zip 内未找到 {args.split}/annotations/*.json：{zp}")
+    if args.limit:
+        anns = anns[: args.limit]
+    records: list[dict] = []
+    for i, an in enumerate(anns, 1):
+        ann = json.loads(z.read(an))
+        pdfn = an.replace("/annotations/", "/pdfs/").replace(".json", ".pdf")
+        try:
+            pdf_bytes = z.read(pdfn)
+        except KeyError:
+            continue
+        try:
+            records += _l1_page_records(gate, pdf_bytes, ann)
+        except Exception as e:  # noqa: BLE001
+            print(f"  [skip] {an.split('/')[-1]}: {e}", file=sys.stderr)
+        if i % 50 == 0:
+            print(f"  ...{i}/{len(anns)} 页, {len(records)} 区域", file=sys.stderr)
+    meta = {
+        "数据集": "pierreguillou/DocLayNet-small",
+        "split": args.split,
+        "页数": len(anns),
+        "区域数": len(records),
+        "映射": "Picture/Table=needs_vlm；文本类=text_only；Formula 排除",
+    }
+    metrics = _l1_metrics(records)
+    report = render_l1_report(meta, metrics)
+    Path(args.report).parent.mkdir(parents=True, exist_ok=True)
+    Path(args.report).write_text(report, encoding="utf-8")
+    Path(args.json).write_text(
+        json.dumps({"meta": meta, "metrics": metrics}, ensure_ascii=False, indent=2),
+        encoding="utf-8",
+    )
+    print(f"L1 报告 → {args.report}", file=sys.stderr)
+    print(report)
 
 
 # --------------------------------------------------------------------------- #
@@ -863,10 +1045,12 @@ def main() -> None:
     p2.add_argument("--refresh", action="store_true", help="忽略缓存重抽特征")
     p2.set_defaults(func=cmd_l2)
 
-    p1 = sub.add_parser("l1", help="SlideVQA schema introspection（gated）")
-    p1.add_argument("--dataset-root", help="已下载的 SlideVQA data/ 目录")
-    p1.add_argument("--inspect", action="store_true", help="打印列名与样例")
-    p1.add_argument("--limit-files", type=int, default=1)
+    p1 = sub.add_parser("l1", help="DocLayNet 逐区域类别 → 门控分类 P/R/F1")
+    p1.add_argument("--zip", help="DocLayNet-small zip（缺省自动下载/用 HF 缓存）")
+    p1.add_argument("--split", default="test", choices=["train", "val", "test"])
+    p1.add_argument("--limit", type=int, help="只跑前 N 页")
+    p1.add_argument("--report", default="out/l1-report.md", help="markdown 报告")
+    p1.add_argument("--json", default="out/l1-metrics.json", help="机读指标")
     p1.set_defaults(func=cmd_l1)
 
     p3 = sub.add_parser("l3", help="反事实图消融（图遮蔽 VLM 金标）")

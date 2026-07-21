@@ -10,7 +10,7 @@
 |---|---|---|
 | 纯门控抽离 | `pipeline/image_gate.py`（新） | 从 `images.py` 抽出常量/`ImageFeatures`/`classify`/几何/`_text_overlap`/`_prepare_pixmap`/`_visual_complexity`，新增 `iter_page_images` 逐图迭代器；零 `app.*` 依赖，只用 pymupdf |
 | stage 瘦身 | `pipeline/images.py` | 改为复用 `iter_page_images` + 落库；对外仍导出 `stage_images`/`ImageFeatures`/`classify`（测试/管线依赖不变） |
-| 评测脚本 | `scripts/eval_image_gate.py`（新） | 直载 `image_gate.py`（绕开 app 包，无需 DB/config）；`l2`/`l3` 已跑、`l1` 就绪；页级弱标签、硬/良性误跳分层、成本节省、阈值扫描、图遮蔽反事实（VLM 金标）、md+json 报告 |
+| 评测脚本 | `scripts/eval_image_gate.py`（新） | 直载 `image_gate.py`（绕开 app 包，无需 DB/config）；`l2`/`l3`/`l1` 三路线均已跑；页级弱标签、硬/良性误跳分层、成本节省、阈值扫描、图遮蔽反事实（VLM 金标）、DocLayNet 逐区域分类、md+json 报告 |
 | 回归测试 | `tests/test_eval_image_gate.py`（新） | 锁死两个落地坑：字符串化列表解析、evidence 基准拟合判定；含误跳分层用例 |
 | 评测文档 | `docs/develop/ext-image-gate-eval.md`（新） | L1/L2/L3 方案、弱标签口径、L2 结果与调参建议、复现、局限 |
 | 索引/忽略 | `CLAUDE.md`、`workflow.md`、`.gitignore` | 加评测文档索引；`workflow.md` 进行中任务更新为 L2 已跑；`out/` 派生物入 gitignore |
@@ -19,9 +19,11 @@
 
 - **复用即真实**：评测直接 import 线上门控纯函数（`iter_page_images`/`classify`），测的就是摄取期门控，
   不重实现、不漂移。为此把纯逻辑抽成零 `app` 依赖的 `image_gate.py`，脚本按文件路径直载。
-- **L2 为主锚点、L3 升级金标**：L2（MMLongBench-Doc 非 gated）零云调用给页级弱标签，直击首要指标；
-  L3 用 MiniMax-M3（服务器凭据，vision）做**图遮蔽反事实**把弱标签升级为图效用金标，交叉验证门控。
-  L1（SlideVQA，gated）只补最低优先级分类 P/R/F1，需 HF 许可，排最后。
+- **L2 为主锚点、L3 升级金标、L1 独立佐证**：L2（MMLongBench-Doc）零云调用给页级弱标签，直击首要指标；
+  L3 用 MiniMax-M3（服务器凭据，vision）做**图遮蔽反事实**升级为图效用金标；L1 用 DocLayNet 逐区域类别
+  给分类 P/R/F1。三者独立数据、结论一致。
+- **SlideVQA 换 DocLayNet**：原计划的 SlideVQA 经核验只有整页幻灯图 + QA，**无元素类别标注**、且不匹配
+  内嵌图门控；改用 DocLayNet（真实 PDF 页 + 逐区域类别框），才真正落地 L1 的分类指标。
 - **硬/良性误跳分层**：visual 页图表常为矢量渲染（无内嵌栅格图），页上仅装饰图被正确跳掉却会被
   页级召回计为「误跳」。故区分「只跳小图=良性/存疑」与「跳掉实心非小图=硬误跳」，硬误跳率才是可信的
   误跳指标（真实召回介于悲观下界与 1−硬误跳率之间）。
@@ -39,6 +41,9 @@
 - **L3 VLM 金标**（MiniMax-M3，60 页抽样，0 限流丢弃）：门控整页跳空的视觉页中，**5/30（16.7%）
   确认真误跳**、25/30 良性（矢量图表/装饰，遮图不改答案）；保留侧仅 ~37% 当场证明有用（其余「宁留勿跳」）。
   金标印证 L2：多数误跳是矢量混淆，但廉价规则确会漏杀答案关键图（Gestalt 图/数据集地图/坐标轴/扫描签名/地图配色）。
+- **L1 DocLayNet 分类**（train 691 页 / 8835 区域）：substantive 图/表（≥5% 页）召回 **0.741**、误跳约 1/4；
+  Picture 原始召回仅 0.478 被白底小图标（dominant≈0.96 命中近纯色规则）拉低。precision 0.219 偏低是「把文本区域
+  也喂门控」的悲观口径（生产只对内嵌图决策），故以召回为准。独立数据佐证 L2/L3：近纯色/小面积规则是误跳主因。
 - 测试：`uv run pytest apps/api/tests/test_eval_image_gate.py`（5 passed）；
   `test_ext_pipeline.py`+`test_ext_optimize.py`（16 passed，抽离后行为不变）；ruff 干净；无新迁移。
 - 服务器：MiniMax-M3 走 `https://api.minimaxi.com/v1`（OpenAI 兼容，vision 已验证；`/anthropic` 端点丢 image）；
@@ -48,6 +53,6 @@
 
 - **落地调参**：把 `SOLID_DOMINANT_MIN`≈0.95–0.98、`SOLID_STD_MAX`≈0.02–0.04 放松，近乎腰斩硬误跳
   （需与团队确认成本预算后改 `image_gate.py` 常量 + 更新单测边界）。
-- **L1 接入**：拿到 HF token + 接受 NTT 许可后跑 `l1 --inspect` 核实类别字段，再定映射、出混淆矩阵。
 - **L3 扩样**：当前 60 页抽样置信区间较宽，可加大 `--n-miss/--n-kept/--votes`（注意成本/限流 workers≤3）；
   L3 效用标签兼作 `LearnedRouterGate`（SAFE-Cascade 式）训练标签。
+- **L1 扩样**：当前用 DocLayNet-small train，可换 `-base`/`-v1.1` 更大样本；precision 口径已说明只作参考。
