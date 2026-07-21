@@ -122,6 +122,14 @@ export interface DocumentDetail extends DocumentMeta {
   pages: DocumentPage[];
 }
 
+export interface TaskStatus {
+  status: 'queued' | 'running' | 'done' | 'failed';
+  progress: number;
+  stage?: string | null;
+  result_ref?: Record<string, unknown> | null;
+  error?: string | null;
+}
+
 export interface SyncEventItem {
   cursor: number;
   kb_id: string;

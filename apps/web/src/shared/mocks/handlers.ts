@@ -22,6 +22,36 @@ const members: { kb_id: string; user_id: string; role: string }[] = (
 ).map((m) => ({ ...m }));
 const qaThreads = (fixtures.qa.threads as any[]).map((thread) => ({ ...thread }));
 const qaMessages = (fixtures.qa.messages as any[]).map((message) => ({ ...message }));
+const mockDocuments: any[] = [
+  { ...fixtures.documents.document },
+  {
+    id: 'mock-document-processing',
+    kb_id: fixtures.kb.kb.id,
+    filename: '进程同步专题.pptx',
+    type: 'pptx',
+    status: 'processing',
+    page_count: 28,
+  },
+  {
+    id: 'mock-document-failed',
+    kb_id: fixtures.kb.kb.id,
+    filename: '损坏的课堂扫描件.pdf',
+    type: 'pdf',
+    status: 'failed',
+    page_count: 0,
+  },
+];
+
+interface MockUploadTask {
+  taskId: string;
+  documentId: string;
+  kbId: string;
+  filename: string;
+  type: string;
+  polls: number;
+}
+
+const mockUploadTasks = new Map<string, MockUploadTask>();
 
 let seq = 1;
 const uid = () => `gen-${Date.now()}-${seq++}`;
@@ -318,15 +348,108 @@ export const handlers = [
     return HttpResponse.json({ ...kb, role: roleOf(kbId, u.id) });
   }),
 
-  http.get(`${BASE}/kbs/:id/documents`, ({ params }) => {
-    const items = params.id === fixtures.kb.kb.id ? [fixtures.documents.document] : [];
+  http.post(`${BASE}/kbs/:id/documents`, async ({ request, params }) => {
+    const user = userFromAuth(request);
+    const kbId = String(params.id);
+    const role = user ? roleOf(kbId, user.id) : null;
+    if (!user) return err(401, 'AUTH_REQUIRED', '未登录');
+    if (!role || !['owner', 'editor'].includes(role)) {
+      return err(403, 'ROLE_REQUIRED', '需要 Editor 或 Owner 权限');
+    }
+    const formData = await request.formData();
+    const file = formData.get('file');
+    if (!(file instanceof File)) return err(400, 'FILE_REQUIRED', '请选择需要上传的文件');
+
+    const taskId = uid();
+    const documentId = uid();
+    mockUploadTasks.set(taskId, {
+      taskId,
+      documentId,
+      kbId,
+      filename: file.name,
+      type: file.name.split('.').pop()?.toLowerCase() || 'file',
+      polls: 0,
+    });
+    return HttpResponse.json({ task_id: taskId }, { status: 202 });
+  }),
+
+  http.get(`${BASE}/tasks/:id`, ({ request, params }) => {
+    const user = userFromAuth(request);
+    if (!user) return err(401, 'AUTH_REQUIRED', '未登录');
+    const task = mockUploadTasks.get(String(params.id));
+    if (!task) return err(404, 'TASK_NOT_FOUND', '任务不存在');
+    if (!roleOf(task.kbId, user.id)) return err(403, 'KB_FORBIDDEN', '无权查看该任务');
+
+    task.polls += 1;
+    if (task.polls >= 3) {
+      if (!mockDocuments.some((document) => document.id === task.documentId)) {
+        mockDocuments.unshift({
+          id: task.documentId,
+          kb_id: task.kbId,
+          filename: task.filename,
+          type: task.type,
+          status: 'done',
+          page_count: 3,
+        });
+      }
+      return HttpResponse.json({
+        status: 'done',
+        progress: 1,
+        stage: 'done',
+        result_ref: { document_id: task.documentId },
+        error: null,
+      });
+    }
+    if (task.polls === 2) {
+      return HttpResponse.json({
+        status: 'running',
+        progress: 0.72,
+        stage: 'chunking',
+        result_ref: null,
+        error: null,
+      });
+    }
+    return HttpResponse.json({
+      status: 'running',
+      progress: 0.3,
+      stage: 'ocr',
+      result_ref: null,
+      error: null,
+    });
+  }),
+
+  http.get(`${BASE}/kbs/:id/documents`, ({ request, params }) => {
+    const user = userFromAuth(request);
+    if (!user) return err(401, 'AUTH_REQUIRED', '未登录');
+    const kbId = String(params.id);
+    if (!roleOf(kbId, user.id)) return err(403, 'KB_FORBIDDEN', '无权访问该知识库');
+    const items = mockDocuments.filter((document) => document.kb_id === kbId);
     return HttpResponse.json(page(items));
   }),
 
-  http.get(`${BASE}/documents/:id`, ({ params }) => {
-    const doc = fixtures.documents.document;
-    if (params.id !== doc.id) return err(404, 'DOCUMENT_NOT_FOUND', '文档不存在');
-    return HttpResponse.json({ ...doc, pages: fixtures.documents.pages });
+  http.get(`${BASE}/documents/:id`, ({ request, params }) => {
+    const user = userFromAuth(request);
+    if (!user) return err(401, 'AUTH_REQUIRED', '未登录');
+    const doc = mockDocuments.find((document) => document.id === params.id);
+    if (!doc) return err(404, 'DOCUMENT_NOT_FOUND', '文档不存在');
+    if (!roleOf(doc.kb_id, user.id)) return err(403, 'KB_FORBIDDEN', '无权访问该文档');
+    return HttpResponse.json({
+      ...doc,
+      pages: doc.id === fixtures.documents.document.id ? fixtures.documents.pages : [],
+    });
+  }),
+
+  http.delete(`${BASE}/documents/:id`, ({ request, params }) => {
+    const user = userFromAuth(request);
+    if (!user) return err(401, 'AUTH_REQUIRED', '未登录');
+    const index = mockDocuments.findIndex((document) => document.id === params.id);
+    if (index < 0) return err(404, 'DOCUMENT_NOT_FOUND', '文档不存在');
+    const role = roleOf(mockDocuments[index].kb_id, user.id);
+    if (!role || !['owner', 'editor'].includes(role)) {
+      return err(403, 'ROLE_REQUIRED', '需要 Editor 或 Owner 权限');
+    }
+    mockDocuments.splice(index, 1);
+    return new HttpResponse(null, { status: 204 });
   }),
 
   http.get(`${BASE}/pages/:id/render`, ({ request, params }) => {
@@ -363,7 +486,12 @@ export const handlers = [
     });
   }),
 
-  http.get(`${BASE}/documents/:id/chunks`, ({ params }) => {
+  http.get(`${BASE}/documents/:id/chunks`, ({ request, params }) => {
+    const user = userFromAuth(request);
+    if (!user) return err(401, 'AUTH_REQUIRED', '未登录');
+    const document = mockDocuments.find((item) => item.id === params.id);
+    if (!document) return err(404, 'DOCUMENT_NOT_FOUND', '文档不存在');
+    if (!roleOf(document.kb_id, user.id)) return err(403, 'KB_FORBIDDEN', '无权访问该文档');
     const items = fixtures.chunks.filter((c: any) => c.doc_id === params.id);
     return HttpResponse.json(page(items));
   }),
