@@ -18,6 +18,9 @@ dist/
 .env
 .env.*
 !.env.example
+# 本地凭据/私密文档（服务器地址、账号密码等，永不入库）
+*.local.md
+*.local
 
 # 本地数据与对象存储
 data/
@@ -32,3 +35,6 @@ Thumbs.db
 
 # 构建产物（contracts 由 CI 生成，本地产物不入库）
 packages/contracts/dist/
+
+# 评测产物（eval_image_gate 的特征缓存/报告，派生物不入库；数字见 docs/develop/ext-image-gate-eval.md）
+out/
