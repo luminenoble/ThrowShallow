@@ -1,11 +1,21 @@
-import { useQuery } from '@tanstack/react-query';
-import { Button, Input, List, Space, Tag, Typography } from 'antd';
-import { Fragment, type ReactNode, useState } from 'react';
+import {
+  CheckCircleOutlined,
+  MessageOutlined,
+  ReloadOutlined,
+  SendOutlined,
+} from '@ant-design/icons';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { Alert, App as AntdApp, Button, Empty, Input, Space, Spin, Tag, Typography } from 'antd';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
-import { postSse } from '@/shared/api/sse';
-import type { Citation, Paginated, QaMessage, QaThread, SourceAnchor } from '@/shared/api/types';
-import { LoadingState } from '@/shared/components';
-import { useApiClient } from '@/shared/hooks';
+import type { Paginated, QaMessage, QaThread, SourceAnchor } from '@/shared/api/types';
+import { useApiClient, useAuth } from '@/shared/hooks';
+
+import { AdoptDialog } from './AdoptDialog';
+import { CitationText } from './CitationChip';
+import { ThreadList } from './ThreadList';
+import { useAskStream } from './hooks/useAskStream';
+import './QaPanel.css';
 
 export interface QaPanelProps {
   kbId: string;
@@ -13,145 +23,289 @@ export interface QaPanelProps {
   onAdopted?: (nodeId: string) => void;
 }
 
-const CITATION_RE = /\[node:([0-9a-fA-F-]+)\]/g;
-
-function renderContent(
-  content: string,
-  citations: Citation[],
-  onClick?: (nodeId: string, anchor?: SourceAnchor) => void,
-) {
-  const parts: ReactNode[] = [];
-  let last = 0;
-  let m: RegExpExecArray | null;
-  CITATION_RE.lastIndex = 0;
-  let i = 0;
-  while ((m = CITATION_RE.exec(content))) {
-    parts.push(<Fragment key={`t${i}`}>{content.slice(last, m.index)}</Fragment>);
-    const nodeId = m[1];
-    const anchor = citations.find((c) => c.node_id === nodeId)?.anchors?.[0];
-    parts.push(
-      <Tag key={`c${i}`} color="purple" style={{ cursor: 'pointer' }} onClick={() => onClick?.(nodeId, anchor)}>
-        引用 {i + 1}
-      </Tag>,
-    );
-    last = m.index + m[0].length;
-    i += 1;
-  }
-  parts.push(<Fragment key="tail">{content.slice(last)}</Fragment>);
-  return parts;
+function readableError(error: unknown, fallback = '请求失败，请稍后重试'): string {
+  return error instanceof Error ? error.message : fallback;
 }
 
-/** QA 面板（M0 占位：线程/消息 + SSE 流式回答 + 引用胶囊 + 采纳）。 */
 export function QaPanel({ kbId, onCitationClick, onAdopted }: QaPanelProps) {
   const client = useApiClient();
-  const [threadId, setThreadId] = useState<string | undefined>();
+  const currentUser = useAuth((state) => state.user);
+  const queryClient = useQueryClient();
+  const { message: messageApi } = AntdApp.useApp();
+  const [activeThreadId, setActiveThreadId] = useState<string>();
+  const [newConversation, setNewConversation] = useState(false);
   const [question, setQuestion] = useState('');
-  const [streaming, setStreaming] = useState('');
-  const [busy, setBusy] = useState(false);
+  const [adoptMessage, setAdoptMessage] = useState<QaMessage>();
+  const messageEndRef = useRef<HTMLDivElement>(null);
 
   const threads = useQuery({
     queryKey: ['threads', kbId],
     queryFn: () => client.request<Paginated<QaThread>>(`/kbs/${kbId}/qa/threads`),
   });
-  const activeThread = threadId ?? threads.data?.items[0]?.id;
+  const threadItems = threads.data?.items ?? [];
+  const displayNewConversation =
+    newConversation || (!threads.isLoading && threadItems.length === 0);
+  const effectiveThreadId = displayNewConversation
+    ? undefined
+    : (activeThreadId ?? threadItems[0]?.id);
+  const activeThread = threadItems.find((thread) => thread.id === effectiveThreadId);
+  const threadReadOnly = Boolean(
+    activeThread && currentUser && activeThread.created_by !== currentUser.id,
+  );
 
   const messages = useQuery({
-    queryKey: ['messages', activeThread],
-    enabled: Boolean(activeThread),
-    queryFn: () => client.request<Paginated<QaMessage>>(`/threads/${activeThread}/messages`),
+    queryKey: ['messages', effectiveThreadId ?? 'new'],
+    enabled: Boolean(effectiveThreadId),
+    queryFn: () => client.request<Paginated<QaMessage>>(`/threads/${effectiveThreadId!}/messages`),
   });
 
-  const ask = async () => {
-    if (!question.trim()) return;
-    setBusy(true);
-    setStreaming('');
-    let acc = '';
-    await postSse('/kbs/' + kbId + '/qa/ask', { question, thread_id: activeThread }, client.token, {
-      onEvent: (event, data) => {
-        if (event === 'delta') {
-          acc += (data as { text: string }).text;
-          setStreaming(acc);
-        }
-      },
-      onDone: () => {
-        setBusy(false);
-        setQuestion('');
-        setStreaming('');
-        void messages.refetch();
-        void threads.refetch();
-      },
-      onError: () => setBusy(false),
-    });
+  const handleStreamComplete = useCallback(
+    ({ threadId }: { threadId?: string }) => {
+      if (threadId) {
+        setActiveThreadId(threadId);
+        setNewConversation(false);
+        void queryClient.invalidateQueries({ queryKey: ['messages', threadId] });
+      }
+      void queryClient.invalidateQueries({ queryKey: ['threads', kbId] });
+    },
+    [kbId, queryClient],
+  );
+
+  const stream = useAskStream({
+    kbId,
+    token: client.token,
+    onComplete: handleStreamComplete,
+  });
+
+  const adopt = useMutation({
+    mutationFn: ({ messageId, parentNodeId }: { messageId: string; parentNodeId?: string }) =>
+      client.request<{ adopted_node_id: string }>(`/qa/messages/${messageId}/adopt`, {
+        method: 'POST',
+        body: { parent_node_id: parentNodeId },
+      }),
+    onSuccess: (result) => {
+      messageApi.success('回答已沉淀到图谱');
+      setAdoptMessage(undefined);
+      adopt.reset();
+      if (effectiveThreadId) {
+        void queryClient.invalidateQueries({ queryKey: ['messages', effectiveThreadId] });
+      }
+      onAdopted?.(result.adopted_node_id);
+    },
+  });
+
+  const persistedStream = useMemo(
+    () => messages.data?.items.some((item) => item.id === stream.messageId) ?? false,
+    [messages.data?.items, stream.messageId],
+  );
+  const showStreamMessage = Boolean(stream.content) && !persistedStream;
+
+  useEffect(() => {
+    messageEndRef.current?.scrollIntoView({ block: 'end' });
+  }, [messages.data?.items.length, stream.content]);
+
+  const selectThread = (threadId: string) => {
+    stream.reset();
+    setNewConversation(false);
+    setActiveThreadId(threadId);
   };
 
-  const adopt = async (messageId: string) => {
-    const res = await client.request<{ adopted_node_id: string }>(`/qa/messages/${messageId}/adopt`, {
-      method: 'POST',
-      body: {},
-    });
-    onAdopted?.(res.adopted_node_id);
+  const startNewConversation = () => {
+    stream.reset();
+    setActiveThreadId(undefined);
+    setNewConversation(true);
+    setQuestion('');
   };
+
+  const submitQuestion = async () => {
+    const value = question.trim();
+    if (!value || stream.busy || threadReadOnly) return;
+    setQuestion('');
+    await stream.ask({ question: value, threadId: effectiveThreadId });
+  };
+
+  const chatTitle = displayNewConversation ? '新对话' : (activeThread?.title ?? 'AI 图谱问答');
 
   return (
-    <div style={{ display: 'flex', flexDirection: 'column', height: '100%', minWidth: 320 }}>
-      <div style={{ padding: '8px 12px', borderBottom: '1px solid #f0f0f0' }}>
-        <Space wrap>
-          {threads.data?.items.map((t) => (
-            <Tag
-              key={t.id}
-              color={t.id === activeThread ? 'blue' : undefined}
-              style={{ cursor: 'pointer' }}
-              onClick={() => setThreadId(t.id)}
-            >
-              {t.title}
+    <section className="qa-panel" aria-label="AI 图谱问答">
+      <div className="qa-panel-shell">
+        <ThreadList
+          threads={threadItems}
+          activeThreadId={effectiveThreadId}
+          newConversation={displayNewConversation}
+          loading={threads.isLoading}
+          onSelect={selectThread}
+          onNew={startNewConversation}
+        />
+
+        <div className="qa-chat">
+          <header className="qa-chat-header">
+            <div>
+              <span className="ra-panel-eyebrow">GROUNDED QA</span>
+              <Typography.Text strong>{chatTitle}</Typography.Text>
+            </div>
+            <Tag color={stream.busy ? 'processing' : 'default'}>
+              {stream.busy ? '生成中' : '基于知识图谱'}
             </Tag>
-          ))}
-        </Space>
-      </div>
+          </header>
 
-      <div style={{ flex: 1, overflowY: 'auto', padding: 12 }}>
-        {messages.isLoading ? (
-          <LoadingState />
-        ) : (
-          <List
-            dataSource={messages.data?.items ?? []}
-            renderItem={(msg) => (
-              <List.Item style={{ display: 'block' }}>
-                <Typography.Text type={msg.role === 'user' ? 'secondary' : undefined} strong>
-                  {msg.role === 'user' ? '我' : 'AI'}
-                </Typography.Text>
-                <div>{renderContent(msg.content_md, msg.citations, onCitationClick)}</div>
-                {msg.role === 'assistant' && (
-                  <Button size="small" type="link" onClick={() => adopt(msg.id)}>
-                    沉淀到图谱
-                  </Button>
-                )}
-              </List.Item>
+          {threads.error && (
+            <Alert
+              type="error"
+              showIcon
+              message="对话列表加载失败"
+              description={readableError(threads.error)}
+              action={<Button onClick={() => void threads.refetch()}>重试</Button>}
+            />
+          )}
+
+          <div className="qa-message-list" aria-live="polite">
+            {messages.isLoading ? (
+              <div className="qa-centered-state">
+                <Spin tip="正在加载对话" />
+              </div>
+            ) : messages.error ? (
+              <Alert
+                type="error"
+                showIcon
+                message="消息加载失败"
+                description={readableError(messages.error)}
+                action={<Button onClick={() => void messages.refetch()}>重试</Button>}
+              />
+            ) : (messages.data?.items.length ?? 0) === 0 && !showStreamMessage ? (
+              <Empty
+                image={Empty.PRESENTED_IMAGE_SIMPLE}
+                description="提出一个问题，回答会引用可回跳的图谱节点"
+              />
+            ) : (
+              messages.data?.items.map((item) => (
+                <article key={item.id} className={`qa-message qa-message-${item.role}`}>
+                  <div className="qa-message-author">
+                    {item.role === 'user' ? '我' : 'AI'}
+                    {item.adopted_node_id && (
+                      <Tag color="success" icon={<CheckCircleOutlined />}>
+                        已沉淀
+                      </Tag>
+                    )}
+                  </div>
+                  <CitationText
+                    content={item.content_md}
+                    citations={item.citations}
+                    onCitationClick={onCitationClick}
+                  />
+                  {item.role === 'assistant' && !item.adopted_node_id && item.content_md && (
+                    <Button
+                      className="qa-adopt-button"
+                      size="small"
+                      type="text"
+                      icon={<MessageOutlined />}
+                      onClick={() => {
+                        adopt.reset();
+                        setAdoptMessage(item);
+                      }}
+                    >
+                      沉淀到图谱
+                    </Button>
+                  )}
+                </article>
+              ))
             )}
-          />
-        )}
-        {streaming && (
-          <div style={{ color: '#1677ff' }}>
-            <Typography.Text strong>AI</Typography.Text>
-            <div>{streaming}</div>
+
+            {showStreamMessage && (
+              <article className="qa-message qa-message-assistant qa-message-streaming">
+                <div className="qa-message-author">
+                  AI
+                  {stream.busy && <span className="qa-stream-pulse" aria-label="正在生成" />}
+                </div>
+                <CitationText
+                  content={stream.content}
+                  citations={stream.citations}
+                  onCitationClick={onCitationClick}
+                />
+              </article>
+            )}
+
+            {stream.status === 'error' && (
+              <Alert
+                type="warning"
+                showIcon
+                message="回答中断"
+                description={stream.error}
+                action={
+                  <Space>
+                    <Button
+                      size="small"
+                      icon={<ReloadOutlined />}
+                      onClick={() => void stream.retry()}
+                    >
+                      重试
+                    </Button>
+                    <Button size="small" type="text" onClick={stream.reset}>
+                      关闭
+                    </Button>
+                  </Space>
+                }
+              />
+            )}
+            <div ref={messageEndRef} />
           </div>
-        )}
+
+          <footer className="qa-composer">
+            {threadReadOnly && (
+              <Alert
+                type="info"
+                showIcon
+                message="这是其他成员的只读对话"
+                action={<Button onClick={startNewConversation}>新建我的对话</Button>}
+              />
+            )}
+            <div className="qa-composer-row">
+              <Input.TextArea
+                value={question}
+                maxLength={4000}
+                autoSize={{ minRows: 1, maxRows: 5 }}
+                placeholder={
+                  threadReadOnly ? '请新建自己的对话后追问' : '基于图谱提问，Shift + Enter 换行'
+                }
+                disabled={stream.busy || threadReadOnly}
+                onChange={(event) => setQuestion(event.target.value)}
+                onPressEnter={(event) => {
+                  if (!event.shiftKey && !event.nativeEvent.isComposing) {
+                    event.preventDefault();
+                    void submitQuestion();
+                  }
+                }}
+              />
+              <Button
+                type="primary"
+                icon={<SendOutlined />}
+                loading={stream.busy}
+                disabled={!question.trim() || threadReadOnly}
+                onClick={() => void submitQuestion()}
+              >
+                提问
+              </Button>
+            </div>
+            <Typography.Text type="secondary" className="qa-composer-hint">
+              回答仅依据当前知识库资料，并在论断后标注可验证引用。
+            </Typography.Text>
+          </footer>
+        </div>
       </div>
 
-      <div style={{ padding: 12, borderTop: '1px solid #f0f0f0' }}>
-        <Space.Compact style={{ width: '100%' }}>
-          <Input
-            value={question}
-            onChange={(e) => setQuestion(e.target.value)}
-            onPressEnter={ask}
-            placeholder="基于图谱提问…"
-            disabled={busy}
-          />
-          <Button type="primary" loading={busy} onClick={ask}>
-            提问
-          </Button>
-        </Space.Compact>
-      </div>
-    </div>
+      <AdoptDialog
+        open={Boolean(adoptMessage)}
+        message={adoptMessage}
+        loading={adopt.isPending}
+        error={adopt.error ? readableError(adopt.error) : undefined}
+        onCancel={() => {
+          setAdoptMessage(undefined);
+          adopt.reset();
+        }}
+        onConfirm={(parentNodeId) => {
+          if (adoptMessage) adopt.mutate({ messageId: adoptMessage.id, parentNodeId });
+        }}
+      />
+    </section>
   );
 }
