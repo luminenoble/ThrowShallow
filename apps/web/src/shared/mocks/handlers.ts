@@ -329,6 +329,40 @@ export const handlers = [
     return HttpResponse.json({ ...doc, pages: fixtures.documents.pages });
   }),
 
+  http.get(`${BASE}/pages/:id/render`, ({ request, params }) => {
+    if (!userFromAuth(request)) return err(401, 'AUTH_REQUIRED', '未登录');
+    const pageMeta = fixtures.documents.pages.find((item) => item.id === params.id);
+    if (!pageMeta) return err(404, 'PAGE_NOT_FOUND', '页面不存在');
+
+    const pageNo = pageMeta.page_no;
+    const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="960" height="1358" viewBox="0 0 960 1358">
+      <rect width="960" height="1358" fill="#fffefa"/>
+      <rect x="74" y="72" width="8" height="62" rx="4" fill="#5b55d6"/>
+      <text x="106" y="98" fill="#77736b" font-family="Arial, Microsoft YaHei, sans-serif" font-size="20" letter-spacing="3">REVIEWAGENT · 操作系统讲义</text>
+      <text x="106" y="142" fill="#202124" font-family="Arial, Microsoft YaHei, sans-serif" font-size="34" font-weight="700">第 ${pageNo} 页 · 核心知识讲解</text>
+      <line x1="74" y1="184" x2="886" y2="184" stroke="#e5e1d8" stroke-width="2"/>
+      <text x="74" y="248" fill="#202124" font-family="Arial, Microsoft YaHei, sans-serif" font-size="27" font-weight="700">${pageMeta.ocr_text}</text>
+      <text x="74" y="302" fill="#4d4b46" font-family="Arial, Microsoft YaHei, sans-serif" font-size="21">本页内容由文档解析服务生成，用于知识节点的原文溯源。</text>
+      <text x="74" y="350" fill="#4d4b46" font-family="Arial, Microsoft YaHei, sans-serif" font-size="21">查看器会保持页面比例，并将引用坐标准确叠加在原文上。</text>
+      <rect x="74" y="420" width="812" height="196" rx="14" fill="#f6f4ef" stroke="#e5e1d8"/>
+      <text x="108" y="470" fill="#267a68" font-family="Arial, Microsoft YaHei, sans-serif" font-size="18" font-weight="700" letter-spacing="2">KNOWLEDGE NOTE</text>
+      <text x="108" y="522" fill="#202124" font-family="Arial, Microsoft YaHei, sans-serif" font-size="25" font-weight="700">概念、例题与考点都可以回到这一页核验</text>
+      <text x="108" y="568" fill="#4d4b46" font-family="Arial, Microsoft YaHei, sans-serif" font-size="20">分页、缩放和高亮定位不会改变知识引用的原始坐标。</text>
+      <line x1="74" y1="700" x2="886" y2="700" stroke="#e5e1d8" stroke-width="2"/>
+      <rect x="74" y="746" width="560" height="18" rx="9" fill="#d4cec2"/>
+      <rect x="74" y="792" width="720" height="14" rx="7" fill="#e5e1d8"/>
+      <rect x="74" y="832" width="680" height="14" rx="7" fill="#e5e1d8"/>
+      <rect x="74" y="872" width="740" height="14" rx="7" fill="#e5e1d8"/>
+      <rect x="74" y="912" width="610" height="14" rx="7" fill="#e5e1d8"/>
+      <text x="74" y="1280" fill="#77736b" font-family="Arial, Microsoft YaHei, sans-serif" font-size="18">ReviewAgent · 可追溯知识阅读</text>
+      <text x="862" y="1280" text-anchor="end" fill="#77736b" font-family="Arial, sans-serif" font-size="18">${pageNo} / ${fixtures.documents.document.page_count}</text>
+    </svg>`;
+
+    return new HttpResponse(svg, {
+      headers: { 'Content-Type': 'image/svg+xml; charset=utf-8', 'Cache-Control': 'no-store' },
+    });
+  }),
+
   http.get(`${BASE}/documents/:id/chunks`, ({ params }) => {
     const items = fixtures.chunks.filter((c: any) => c.doc_id === params.id);
     return HttpResponse.json(page(items));

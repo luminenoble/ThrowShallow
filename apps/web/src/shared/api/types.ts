@@ -109,6 +109,19 @@ export interface DocumentMeta {
   page_count: number;
 }
 
+export interface DocumentPage {
+  id: string;
+  doc_id: string;
+  kb_id: string;
+  page_no: number;
+  ocr_text?: string | null;
+  render_key?: string | null;
+}
+
+export interface DocumentDetail extends DocumentMeta {
+  pages: DocumentPage[];
+}
+
 export interface SyncEventItem {
   cursor: number;
   kb_id: string;

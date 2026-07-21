@@ -32,7 +32,7 @@ export interface RequestOptions extends Omit<RequestInit, 'body'> {
   body?: unknown;
 }
 
-export async function apiFetch<T>(path: string, opts: RequestOptions = {}): Promise<T> {
+async function requestResponse(path: string, opts: RequestOptions): Promise<Response> {
   const { token, headers, body, ...rest } = opts;
   const h = new Headers(headers);
   let payload: BodyInit | undefined;
@@ -44,12 +44,28 @@ export async function apiFetch<T>(path: string, opts: RequestOptions = {}): Prom
   }
   if (token) h.set('Authorization', `Bearer ${token}`);
 
-  let res: Response;
   try {
-    res = await fetch(`${API_BASE}${path}`, { ...rest, headers: h, body: payload });
+    return await fetch(`${API_BASE}${path}`, { ...rest, headers: h, body: payload });
   } catch (error) {
     throw new ApiNetworkError(error);
   }
+}
+
+async function readError(res: Response): Promise<ApiError> {
+  const text = await res.text();
+  let data: ApiErrorBody | undefined;
+  try {
+    data = text ? (JSON.parse(text) as ApiErrorBody) : undefined;
+  } catch {
+    data = {
+      error: { code: 'INVALID_RESPONSE', message: '服务器返回了无法解析的数据' },
+    };
+  }
+  return new ApiError(res.status, data);
+}
+
+export async function apiFetch<T>(path: string, opts: RequestOptions = {}): Promise<T> {
+  const res = await requestResponse(path, opts);
   if (res.status === 204) return undefined as T;
   const text = await res.text();
   let data: unknown;
@@ -62,4 +78,11 @@ export async function apiFetch<T>(path: string, opts: RequestOptions = {}): Prom
   }
   if (!res.ok) throw new ApiError(res.status, data as ApiErrorBody);
   return data as T;
+}
+
+/** 请求受鉴权保护的页面渲染图、导出文件等二进制资源。 */
+export async function apiFetchBlob(path: string, opts: RequestOptions = {}): Promise<Blob> {
+  const res = await requestResponse(path, opts);
+  if (!res.ok) throw await readError(res);
+  return res.blob();
 }
