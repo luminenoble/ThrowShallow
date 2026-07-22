@@ -1,8 +1,8 @@
-"""QA 第三阶段：稳定消息顺序、问题摄取与幂等入图。
+"""QA 第三阶段：稳定消息顺序、证据记录与幂等入图。
 
-Revision ID: 0002_qa_adopt_pipeline
-Revises: 0001_initial
-Create Date: 2026-07-20
+Revision ID: 0005_qa_adopt_pipeline
+Revises: 0004_qa_chunk
+Create Date: 2026-07-22
 """
 
 from __future__ import annotations
@@ -12,8 +12,8 @@ from collections.abc import Sequence
 import sqlalchemy as sa
 from alembic import op
 
-revision: str = "0002_qa_adopt_pipeline"
-down_revision: str | None = "0001_initial"
+revision: str = "0005_qa_adopt_pipeline"
+down_revision: str | None = "0004_qa_chunk"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 
@@ -21,34 +21,6 @@ depends_on: str | Sequence[str] | None = None
 def upgrade() -> None:
     bind = op.get_bind()
     inspector = sa.inspect(bind)
-
-    chunk_columns = {column["name"]: column for column in inspector.get_columns("chunks")}
-    chunk_uniques = {item["name"] for item in inspector.get_unique_constraints("chunks")}
-    chunk_changes = (
-        not chunk_columns["doc_id"]["nullable"]
-        or "idempotency_key" not in chunk_columns
-        or "provenance" not in chunk_columns
-        or "uq_chunks_kb_idempotency_key" not in chunk_uniques
-    )
-    if chunk_changes:
-        with op.batch_alter_table("chunks") as batch:
-            if not chunk_columns["doc_id"]["nullable"]:
-                batch.alter_column("doc_id", existing_type=sa.String(), nullable=True)
-            if "idempotency_key" not in chunk_columns:
-                batch.add_column(sa.Column("idempotency_key", sa.String(), nullable=True))
-            if "provenance" not in chunk_columns:
-                batch.add_column(
-                    sa.Column(
-                        "provenance",
-                        sa.JSON(),
-                        nullable=False,
-                        server_default=sa.text("'{}'"),
-                    )
-                )
-            if "uq_chunks_kb_idempotency_key" not in chunk_uniques:
-                batch.create_unique_constraint(
-                    "uq_chunks_kb_idempotency_key", ["kb_id", "idempotency_key"]
-                )
 
     map_columns = {column["name"] for column in inspector.get_columns("map_nodes")}
     map_uniques = {item["name"] for item in inspector.get_unique_constraints("map_nodes")}
@@ -130,9 +102,3 @@ def downgrade() -> None:
     with op.batch_alter_table("map_nodes") as batch:
         batch.drop_constraint("uq_map_nodes_kb_idempotency_key", type_="unique")
         batch.drop_column("idempotency_key")
-
-    with op.batch_alter_table("chunks") as batch:
-        batch.drop_constraint("uq_chunks_kb_idempotency_key", type_="unique")
-        batch.drop_column("provenance")
-        batch.drop_column("idempotency_key")
-        batch.alter_column("doc_id", existing_type=sa.String(), nullable=False)

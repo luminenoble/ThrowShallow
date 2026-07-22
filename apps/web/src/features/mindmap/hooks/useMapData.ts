@@ -24,7 +24,7 @@ export interface MapNodeDraft {
 
 interface SaveNodePositionInput {
   node: MapNode;
-  position: MindMapPosition;
+  position?: MindMapPosition;
 }
 
 interface CreateChildNodeInput {
@@ -49,6 +49,17 @@ interface ConnectNodesInput {
 
 interface DeleteEdgeInput {
   edge: MapEdge;
+}
+
+interface MergeNodesInput {
+  target: MapNode;
+  source: MapNode;
+}
+
+interface MergeNodesResult {
+  node: MapNode;
+  removed_node_id: string;
+  edges: MapEdge[];
 }
 
 interface GraphMutationContext {
@@ -78,6 +89,16 @@ function optimisticId(kind: 'node' | 'edge'): string {
 
 function errorDescription(error: unknown, fallback: string): string {
   return error instanceof Error ? error.message : fallback;
+}
+
+function metaWithPosition(
+  meta: Record<string, unknown>,
+  position: MindMapPosition | undefined,
+): Record<string, unknown> {
+  const next = { ...meta };
+  if (position) next.position = position;
+  else delete next.position;
+  return next;
 }
 
 /** MAP 数据入口：整图查询与节点 CRUD/位置的乐观更新。 */
@@ -119,7 +140,7 @@ export function useMapData(kbId: string) {
         method: 'PATCH',
         body: {
           version: node.version,
-          meta: { ...node.meta, position },
+          meta: metaWithPosition(node.meta, position),
         },
       }),
     onMutate: async ({ node, position }) => {
@@ -127,7 +148,7 @@ export function useMapData(kbId: string) {
       const previousGraph = queryClient.getQueryData<MapGraph>(queryKey);
       const optimisticNode: MapNode = {
         ...node,
-        meta: { ...node.meta, position },
+        meta: metaWithPosition(node.meta, position),
       };
       queryClient.setQueryData<MapGraph>(queryKey, (graph) =>
         replaceMapNode(graph, optimisticNode),
@@ -397,12 +418,82 @@ export function useMapData(kbId: string) {
     },
   });
 
+  const mergeNodesMutation = useMutation<
+    MergeNodesResult,
+    unknown,
+    MergeNodesInput,
+    GraphMutationContext
+  >({
+    mutationFn: ({ target, source }) =>
+      client.request<MergeNodesResult>(`/map/nodes/${target.id}/merge`, {
+        method: 'POST',
+        body: {
+          source_id: source.id,
+          target_version: target.version,
+          source_version: source.version,
+        },
+      }),
+    onMutate: async ({ target, source }) => {
+      await queryClient.cancelQueries({ queryKey });
+      const previousGraph = queryClient.getQueryData<MapGraph>(queryKey);
+      if (previousGraph) {
+        const previouslyMerged = Array.isArray(target.meta.merged_node_ids)
+          ? target.meta.merged_node_ids.filter((nodeId): nodeId is string => typeof nodeId === 'string')
+          : [];
+        const mergedNode: MapNode = {
+          ...target,
+          version: target.version + 1,
+          chunk_refs: [...new Set([...target.chunk_refs, ...source.chunk_refs])],
+          image_refs: [...new Set([...target.image_refs, ...source.image_refs])],
+          meta: {
+            ...target.meta,
+            merged_node_ids: [...new Set([...previouslyMerged, source.id])],
+          },
+        };
+        const uniqueEdges = new Map<string, MapEdge>();
+        previousGraph.edges.forEach((edge) => {
+          const src = edge.src === source.id ? target.id : edge.src;
+          const dst = edge.dst === source.id ? target.id : edge.dst;
+          if (src !== dst) uniqueEdges.set(`${src}:${dst}:${edge.relation}`, { ...edge, src, dst });
+        });
+        queryClient.setQueryData<MapGraph>(queryKey, {
+          nodes: previousGraph.nodes
+            .filter((node) => node.id !== source.id)
+            .map((node) => (node.id === target.id ? mergedNode : node)),
+          edges: [...uniqueEdges.values()],
+        });
+      }
+      return { previousGraph };
+    },
+    onSuccess: (result) => {
+      queryClient.setQueryData<MapGraph>(queryKey, (graph) =>
+        graph
+          ? {
+              nodes: graph.nodes.map((node) => (node.id === result.node.id ? result.node : node)),
+              edges: result.edges,
+            }
+          : graph,
+      );
+      notification.success({ message: '节点已合并', description: '资料来源和关联关系已迁移到保留节点。' });
+      void queryClient.invalidateQueries({ queryKey });
+    },
+    onError: (error, _variables, context) => {
+      if (context?.previousGraph) queryClient.setQueryData(queryKey, context.previousGraph);
+      notification.error({
+        message: '节点合并失败',
+        description: errorDescription(error, '画布已恢复到合并前的状态'),
+      });
+    },
+  });
+
   const savingNodeId = positionMutation.isPending
     ? positionMutation.variables?.node.id
     : updateNodeMutation.isPending
       ? updateNodeMutation.variables?.node.id
       : deleteNodeMutation.isPending
         ? deleteNodeMutation.variables?.node.id
+        : mergeNodesMutation.isPending
+          ? mergeNodesMutation.variables?.target.id
         : undefined;
 
   return {
@@ -413,6 +504,7 @@ export function useMapData(kbId: string) {
     deleteNode: deleteNodeMutation.mutateAsync,
     connectNodes: connectNodesMutation.mutateAsync,
     deleteEdge: deleteEdgeMutation.mutateAsync,
+    mergeNodes: mergeNodesMutation.mutateAsync,
     savingNodeId,
     operationPending:
       positionMutation.isPending ||
@@ -420,6 +512,7 @@ export function useMapData(kbId: string) {
       updateNodeMutation.isPending ||
       deleteNodeMutation.isPending ||
       connectNodesMutation.isPending ||
-      deleteEdgeMutation.isPending,
+      deleteEdgeMutation.isPending ||
+      mergeNodesMutation.isPending,
   };
 }

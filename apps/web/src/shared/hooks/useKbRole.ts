@@ -22,6 +22,8 @@ export function useKbRole(kbId: string | undefined): KbRole {
     queryKey: ['kb', kbId],
     enabled: Boolean(kbId),
     queryFn: () => client.request<Kb>(`/kbs/${kbId}`),
+    // KbLayout 与具体业务页面会共同消费该查询；短时间复用缓存，避免路由切换重复请求。
+    staleTime: 60_000,
   });
   const role = query.data?.role ?? null;
   return {

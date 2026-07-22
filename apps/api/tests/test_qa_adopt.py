@@ -34,7 +34,7 @@ async def _ask(client, demo) -> str:
     return _assistant_id(response.text)
 
 
-async def test_adopt_creates_chunk_node_edge_writeback_and_event(client, demo):
+async def test_adopt_creates_chunk_node_edge_writeback_and_event(client, demo, ai_mock):
     message_id = await _ask(client, demo)
     payload = {
         "title": "上下文切换问答",
@@ -90,14 +90,22 @@ async def test_adopt_creates_chunk_node_edge_writeback_and_event(client, demo):
     assert repeated.status_code == 200
     assert repeated.json()["adopted_node_id"] == node_id
     async with async_session_maker() as session:
-        assert await session.scalar(
-            select(func.count()).select_from(MapNode).where(MapNode.idempotency_key.like("qa-message:%"))
-        ) == 1
-        assert await session.scalar(
-            select(func.count())
-            .select_from(SyncEvent)
-            .where(SyncEvent.event_type == "qa.adopted")
-        ) == 1
+        assert (
+            await session.scalar(
+                select(func.count())
+                .select_from(MapNode)
+                .where(MapNode.idempotency_key.like("qa-message:%"))
+            )
+            == 1
+        )
+        assert (
+            await session.scalar(
+                select(func.count())
+                .select_from(SyncEvent)
+                .where(SyncEvent.event_type == "qa.adopted")
+            )
+            == 1
+        )
 
     graph = await client.get(f"/kbs/{demo['KB']}/map", headers=auth_header(demo["OWNER"]))
     assert node_id in {node["id"] for node in graph.json()["nodes"]}
@@ -131,7 +139,7 @@ async def test_ext_failure_preserves_question_and_answer(client, demo):
         assert message.adopted_node_id is None
 
 
-async def test_map_failure_preserves_qa_and_retry_reuses_ingested_chunk(client, demo):
+async def test_map_failure_preserves_qa_and_retry_reuses_ingested_chunk(client, demo, ai_mock):
     message_id = await _ask(client, demo)
     failing = QaService(
         question_ingestor=get_question_ingestor(),
@@ -144,7 +152,9 @@ async def test_map_failure_preserves_qa_and_retry_reuses_ingested_chunk(client, 
         message = await session.get(QaMessage, message_id)
         assert message is not None and message.adopted_node_id is None
         before = await session.scalar(
-            select(func.count()).select_from(Chunk).where(Chunk.idempotency_key.like("qa-message:%"))
+            select(func.count())
+            .select_from(Chunk)
+            .where(Chunk.idempotency_key.like("qa-message:%"))
         )
         assert before == 1
 
@@ -156,6 +166,8 @@ async def test_map_failure_preserves_qa_and_retry_reuses_ingested_chunk(client, 
     assert adopted.created is True
     async with async_session_maker() as session:
         after = await session.scalar(
-            select(func.count()).select_from(Chunk).where(Chunk.idempotency_key.like("qa-message:%"))
+            select(func.count())
+            .select_from(Chunk)
+            .where(Chunk.idempotency_key.like("qa-message:%"))
         )
         assert after == 1

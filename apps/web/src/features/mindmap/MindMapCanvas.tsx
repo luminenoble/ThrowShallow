@@ -3,7 +3,9 @@ import {
   DisconnectOutlined,
   EditOutlined,
   InfoCircleOutlined,
+  MergeCellsOutlined,
   PlusOutlined,
+  UndoOutlined,
 } from '@ant-design/icons';
 import {
   Background,
@@ -29,7 +31,7 @@ import '@xyflow/react/dist/style.css';
 
 import type { MapNode, SourceAnchor } from '@/shared/api/types';
 import { EmptyState, LoadingState } from '@/shared/components';
-import { useApiClient, useKbRole } from '@/shared/hooks';
+import { useApiClient, useKbEvents, useKbRole } from '@/shared/hooks';
 
 import {
   MINDMAP_OVERVIEW_NODE_ID,
@@ -41,12 +43,14 @@ import {
   toFlowNodes,
   type MindMapFlowEdge,
   type MindMapFlowNode,
+  type MindMapPosition,
 } from './adapters';
 import { useMapData } from './hooks/useMapData';
 import type { MapNodeDraft } from './hooks/useMapData';
-import { wouldCreateContainsCycle } from './hooks/mapGraph';
+import { getGraphDescendants, wouldCreateContainsCycle } from './hooks/mapGraph';
 import { layoutMindMap } from './layout';
 import { NodeEditorModal } from './NodeEditorModal';
+import { NodeMergeModal } from './NodeMergeModal';
 import { MindMapNode } from './nodes/MindMapNode';
 
 const nodeTypes = { mindMap: MindMapNode } satisfies NodeTypes;
@@ -56,6 +60,20 @@ interface LayoutState {
   nodes: MindMapFlowNode[];
   ready: boolean;
 }
+
+type UndoAction =
+  | {
+      kind: 'position';
+      label: string;
+      node: MapNode;
+      previousPosition?: MindMapPosition;
+    }
+  | {
+      kind: 'edit';
+      label: string;
+      node: MapNode;
+      previousDraft: MapNodeDraft;
+    };
 
 export interface MindMapCanvasProps {
   kbId: string;
@@ -77,12 +95,14 @@ export function MindMapCanvas({
   const {
     data,
     isLoading,
+    refetch,
     saveNodePosition,
     createChildNode,
     updateNode,
     deleteNode,
     connectNodes,
     deleteEdge,
+    mergeNodes,
     savingNodeId,
     operationPending,
   } = useMapData(kbId);
@@ -100,7 +120,13 @@ export function MindMapCanvas({
   const [selectedNodeId, setSelectedNodeId] = useState<string>();
   const [selectedEdgeId, setSelectedEdgeId] = useState<string>();
   const [editorMode, setEditorMode] = useState<'create' | 'edit' | null>(null);
-  const layoutRequestKeyRef = useRef('');
+  const [mergeOpen, setMergeOpen] = useState(false);
+  const [collapsedNodeIds, setCollapsedNodeIds] = useState<Set<string>>(() => new Set());
+  const [undoAction, setUndoAction] = useState<UndoAction>();
+  const layoutNodesRef = useRef<MindMapFlowNode[]>([]);
+  const layoutEdgesRef = useRef<MindMapFlowEdge[]>([]);
+  const pendingDragPositionsRef = useRef<Record<string, XYPosition>>({});
+  const dragFrameRef = useRef<number>();
 
   const jumpSource = useCallback(
     async (node: MapNode) => {
@@ -116,6 +142,22 @@ export function MindMapCanvas({
     () => (data?.nodes ?? []).filter((node) => node.node_type === 'chapter'),
     [data?.nodes],
   );
+  const hiddenNodeIds = useMemo(() => {
+    const hidden = new Set<string>();
+    if (!data) return hidden;
+    collapsedNodeIds.forEach((nodeId) => {
+      getGraphDescendants(data.edges, nodeId).forEach((descendantId) => hidden.add(descendantId));
+    });
+    return hidden;
+  }, [collapsedNodeIds, data]);
+  const visibleMapNodes = useMemo(
+    () => (data?.nodes ?? []).filter((node) => !hiddenNodeIds.has(node.id)),
+    [data?.nodes, hiddenNodeIds],
+  );
+  const visibleMapEdges = useMemo(() => {
+    const visibleIds = new Set(visibleMapNodes.map((node) => node.id));
+    return (data?.edges ?? []).filter((edge) => visibleIds.has(edge.src) && visibleIds.has(edge.dst));
+  }, [data?.edges, visibleMapNodes]);
   const selectedNode = useMemo(
     () => data?.nodes.find((node) => node.id === selectedNodeId),
     [data?.nodes, selectedNodeId],
@@ -125,7 +167,7 @@ export function MindMapCanvas({
     [data?.edges, selectedEdgeId],
   );
   const layoutInputNodes = useMemo(() => {
-    const contentNodes = toFlowNodes(data?.nodes ?? []);
+    const contentNodes = toFlowNodes(visibleMapNodes);
     if (contentNodes.length === 0) return contentNodes;
 
     return [
@@ -137,10 +179,10 @@ export function MindMapCanvas({
       ),
       ...contentNodes,
     ];
-  }, [chapterNodes.length, data?.nodes, kb?.name, kbId]);
+  }, [chapterNodes.length, kb?.name, kbId, visibleMapNodes]);
   const flowEdges = useMemo(
-    () => [...createOverviewFlowEdges(chapterNodes), ...toFlowEdges(data?.edges ?? [])],
-    [chapterNodes, data?.edges],
+    () => [...createOverviewFlowEdges(chapterNodes), ...toFlowEdges(visibleMapEdges)],
+    [chapterNodes, visibleMapEdges],
   );
   const graphKey = useMemo(
     () =>
@@ -149,6 +191,8 @@ export function MindMapCanvas({
         .join('|')}`,
     [flowEdges, kbId, layoutInputNodes],
   );
+  layoutNodesRef.current = layoutInputNodes;
+  layoutEdgesRef.current = flowEdges;
   const positionedNodes = useMemo(() => {
     if (layoutState.graphKey !== graphKey) return layoutInputNodes;
 
@@ -179,10 +223,22 @@ export function MindMapCanvas({
           focused: node.id === focusNodeId,
           saving: node.id === savingNodeId || node.data.mapNode.meta.optimistic === true,
           onSourceJump: (mapNode: MapNode) => void jumpSource(mapNode),
+          hasChildren: data?.edges.some((edge) => edge.src === node.data.mapNode.id),
+          collapsed: collapsedNodeIds.has(node.id),
+          onToggleChildren: (mapNode: MapNode) => {
+            setCollapsedNodeIds((current) => {
+              const next = new Set(current);
+              if (next.has(mapNode.id)) next.delete(mapNode.id);
+              else next.add(mapNode.id);
+              return next;
+            });
+          },
         },
       })),
     [
       canEdit,
+      collapsedNodeIds,
+      data?.edges,
       dragPositions,
       focusNodeId,
       jumpSource,
@@ -288,27 +344,35 @@ export function MindMapCanvas({
         childId: connection.target,
         previousParentEdge,
       })
-        .then((edge) => setSelectedEdgeId(edge.id))
+        .then((edge) => {
+          setSelectedEdgeId(edge.id);
+          setUndoAction(undefined);
+        })
         .catch(() => undefined);
     },
     [connectNodes, data, isValidNodeConnection],
   );
 
   const handleNodesChange: OnNodesChange<MindMapFlowNode> = useCallback((changes) => {
-    setDragPositions((current) => {
-      let next = current;
-      changes.forEach((change) => {
-        if (
-          change.type !== 'position' ||
-          !change.position ||
-          change.id === MINDMAP_OVERVIEW_NODE_ID
-        ) {
-          return;
-        }
-        if (next === current) next = { ...current };
-        next[change.id] = change.position;
-      });
-      return next;
+    changes.forEach((change) => {
+      if (
+        change.type !== 'position' ||
+        !change.position ||
+        change.id === MINDMAP_OVERVIEW_NODE_ID
+      ) {
+        return;
+      }
+      pendingDragPositionsRef.current[change.id] = change.position;
+    });
+
+    if (dragFrameRef.current !== undefined) return;
+    dragFrameRef.current = requestAnimationFrame(() => {
+      const pending = pendingDragPositionsRef.current;
+      pendingDragPositionsRef.current = {};
+      dragFrameRef.current = undefined;
+      if (Object.keys(pending).length > 0) {
+        setDragPositions((current) => ({ ...current, ...pending }));
+      }
     });
   }, []);
 
@@ -316,7 +380,17 @@ export function MindMapCanvas({
     (_event, node) => {
       if (!canEdit || isMindMapOverviewNode(node) || savingNodeId) return;
 
+      delete pendingDragPositionsRef.current[node.id];
+      const previousPosition = getMapNodePosition(node.data.mapNode);
       void saveNodePosition({ node: node.data.mapNode, position: node.position })
+        .then((updatedNode) => {
+          setUndoAction({
+            kind: 'position',
+            label: `移动“${updatedNode.title}”`,
+            node: updatedNode,
+            previousPosition,
+          });
+        })
         .catch(() => undefined)
         .finally(() => {
           setDragPositions((current) => {
@@ -329,16 +403,35 @@ export function MindMapCanvas({
     [canEdit, saveNodePosition, savingNodeId],
   );
 
+  useEffect(
+    () => () => {
+      if (dragFrameRef.current !== undefined) cancelAnimationFrame(dragFrameRef.current);
+    },
+    [],
+  );
+
   const handleEditorSubmit = useCallback(
     async (draft: MapNodeDraft) => {
       if (!selectedNode || !editorMode) return;
       try {
         if (editorMode === 'create') {
           const created = await createChildNode({ parent: selectedNode, draft });
+          setUndoAction(undefined);
           setSelectedNodeId(created.node.id);
           onNodeSelect?.(created.node);
         } else {
+          const previousDraft: MapNodeDraft = {
+            title: selectedNode.title,
+            summary_md: selectedNode.summary_md,
+            node_type: selectedNode.node_type,
+          };
           const updated = await updateNode({ node: selectedNode, draft });
+          setUndoAction({
+            kind: 'edit',
+            label: `编辑“${updated.title}”`,
+            node: updated,
+            previousDraft,
+          });
           onNodeSelect?.(updated);
         }
         setEditorMode(null);
@@ -357,6 +450,7 @@ export function MindMapCanvas({
       data.nodes.find((node) => node.id !== selectedNode.id);
     try {
       await deleteNode({ node: selectedNode });
+      setUndoAction(undefined);
       setSelectedNodeId(fallbackNode?.id);
       if (fallbackNode) onNodeSelect?.(fallbackNode);
     } catch {
@@ -368,18 +462,91 @@ export function MindMapCanvas({
     if (!selectedEdge) return;
     try {
       await deleteEdge({ edge: selectedEdge });
+      setUndoAction(undefined);
       setSelectedEdgeId(undefined);
     } catch {
       /* useMapData 已恢复关系并展示错误。 */
     }
   }, [deleteEdge, selectedEdge]);
 
+  const handleMerge = useCallback(
+    async (source: MapNode) => {
+      if (!selectedNode) return;
+      try {
+        const result = await mergeNodes({ target: selectedNode, source });
+        setUndoAction(undefined);
+        setSelectedNodeId(result.node.id);
+        setMergeOpen(false);
+        onNodeSelect?.(result.node);
+      } catch {
+        /* useMapData 会恢复乐观更新并展示错误。 */
+      }
+    },
+    [mergeNodes, onNodeSelect, selectedNode],
+  );
+
+  const handleUndo = useCallback(async () => {
+    if (!undoAction || operationPending) return;
+
+    try {
+      const restored =
+        undoAction.kind === 'position'
+          ? await saveNodePosition({
+              node: undoAction.node,
+              position: undoAction.previousPosition,
+            })
+          : await updateNode({
+              node: undoAction.node,
+              draft: undoAction.previousDraft,
+            });
+      setUndoAction(undefined);
+      setSelectedNodeId(restored.id);
+      onNodeSelect?.(restored);
+    } catch {
+      /* useMapData 会处理版本冲突、恢复缓存并显示错误。 */
+    }
+  }, [onNodeSelect, operationPending, saveNodePosition, undoAction, updateNode]);
+
   useEffect(() => {
-    if (selectedNodeId && !data?.nodes.some((node) => node.id === selectedNodeId)) {
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (!(event.ctrlKey || event.metaKey) || event.shiftKey || event.key.toLowerCase() !== 'z') {
+        return;
+      }
+      const target = event.target as HTMLElement | null;
+      if (
+        target?.isContentEditable ||
+        target?.tagName === 'INPUT' ||
+        target?.tagName === 'TEXTAREA' ||
+        target?.tagName === 'SELECT'
+      ) {
+        return;
+      }
+      if (!undoAction || operationPending) return;
+      event.preventDefault();
+      void handleUndo();
+    };
+
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [handleUndo, operationPending, undoAction]);
+
+  const handleMapEvents = useCallback(
+    (events: { event_type: string }[]) => {
+      if (events.some((event) => event.event_type === 'map.node_changed')) {
+        void refetch();
+      }
+    },
+    [refetch],
+  );
+
+  useKbEvents(kbId, handleMapEvents);
+
+  useEffect(() => {
+    if (selectedNodeId && !visibleMapNodes.some((node) => node.id === selectedNodeId)) {
       setSelectedNodeId(undefined);
       setEditorMode(null);
     }
-  }, [data?.nodes, selectedNodeId]);
+  }, [selectedNodeId, visibleMapNodes]);
 
   useEffect(() => {
     if (selectedEdgeId && !data?.edges.some((edge) => edge.id === selectedEdgeId)) {
@@ -388,25 +555,25 @@ export function MindMapCanvas({
   }, [data?.edges, selectedEdgeId]);
 
   useEffect(() => {
-    if (layoutRequestKeyRef.current === graphKey) return () => undefined;
-    layoutRequestKeyRef.current = graphKey;
     let cancelled = false;
-    setLayoutState({ graphKey, nodes: layoutInputNodes, ready: layoutInputNodes.length === 0 });
+    const nodes = layoutNodesRef.current;
+    const edges = layoutEdgesRef.current;
+    setLayoutState({ graphKey, nodes, ready: nodes.length === 0 });
 
-    if (layoutInputNodes.length === 0) return () => undefined;
+    if (nodes.length === 0) return () => undefined;
 
-    void layoutMindMap(layoutInputNodes, flowEdges)
-      .then((nodes) => {
-        if (!cancelled) setLayoutState({ graphKey, nodes, ready: true });
+    void layoutMindMap(nodes, edges)
+      .then((positioned) => {
+        if (!cancelled) setLayoutState({ graphKey, nodes: positioned, ready: true });
       })
       .catch(() => {
-        if (!cancelled) setLayoutState({ graphKey, nodes: layoutInputNodes, ready: true });
+        if (!cancelled) setLayoutState({ graphKey, nodes, ready: true });
       });
 
     return () => {
       cancelled = true;
     };
-  }, [flowEdges, graphKey, layoutInputNodes]);
+  }, [graphKey]);
 
   useEffect(() => {
     if (!flowInstance || !layoutReady || focusNodeId || flowNodes.length === 0) return;
@@ -463,6 +630,7 @@ export function MindMapCanvas({
         maxZoom={2}
         nodesDraggable={canEdit && !operationPending}
         nodesConnectable={canEdit && !operationPending}
+        autoPanOnNodeDrag={false}
         edgesFocusable={canEdit}
         deleteKeyCode={null}
         onlyRenderVisibleElements
@@ -530,6 +698,16 @@ export function MindMapCanvas({
               >
                 编辑
               </Button>
+              <Tooltip title={selectedNode ? '将同类型的相近节点合并到当前节点' : '请先选择保留节点'}>
+                <Button
+                  size="small"
+                  icon={<MergeCellsOutlined />}
+                  disabled={!selectedNode || selectedNode.node_type === 'chapter' || operationPending}
+                  onClick={() => setMergeOpen(true)}
+                >
+                  合并节点
+                </Button>
+              </Tooltip>
               <Popconfirm
                 title="删除这个节点？"
                 description="与该节点直接相连的边也会一并删除，此操作暂不支持撤销。"
@@ -550,6 +728,18 @@ export function MindMapCanvas({
               </Popconfirm>
             </>
           )}
+          <Tooltip
+            title={undoAction ? `撤销：${undoAction.label}（Ctrl + Z）` : '暂无可撤销的移动或编辑'}
+          >
+            <Button
+              size="small"
+              icon={<UndoOutlined />}
+              disabled={!undoAction || operationPending}
+              onClick={() => void handleUndo()}
+            >
+              撤销
+            </Button>
+          </Tooltip>
           <Tooltip title="从父节点外侧圆点拖到子节点内侧圆点，可创建关系或更换父节点；不允许形成环路。">
             <Button
               type="text"
@@ -560,6 +750,15 @@ export function MindMapCanvas({
           </Tooltip>
         </Space>
       )}
+
+      <NodeMergeModal
+        target={selectedNode}
+        nodes={data.nodes}
+        open={mergeOpen}
+        confirmLoading={operationPending}
+        onCancel={() => setMergeOpen(false)}
+        onConfirm={handleMerge}
+      />
 
       {!layoutReady && (
         <Space

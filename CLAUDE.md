@@ -31,7 +31,12 @@ ReviewAgent：多模态复习资料 → 可溯源思维导图 → 图谱问答 �
 | `docs/project-design.md` | 总体设计：架构、M1–M5 模块设计、技术栈、数据模型、API 概要、RBAC、里程碑计划 |
 | `docs/develop/interface-spec.md` | **接口规范（契约唯一来源）**：仓库结构、REST 约定、核心数据契约（SourceAnchor/Chunk/ImageAsset/MapNode/QaMessage/SyncEvent）、端点归属、Protocol 定义、前端组件契约、Mock 策略、占位清单、契约变更流程 |
 | `docs/develop/scaffold-plan.md` | M0 脚手架搭建执行方案（Claude Code 按此执行） |
+| `docs/develop/workflow.md` | EXT 工作流程与接手指南：进度速览、本地开发/测试、Git 协作、服务器部署、进行中任务（凭据在 gitignore 的 server-access.local.md） |
 | `docs/develop/module-extraction.md` | EXT 模块开发文档：摄取管线、优化层实现 |
+| `docs/develop/ext-chunk-tree.md` | EXT 文档逻辑树设计：RAPTOR 式层级摘要、coarse-to-fine 检索、与 MAP 图的独立边界 |
+| `docs/develop/ext-image-gate.md` | EXT 图片门控设计与调参指南：两道关卡、度量口径、参数与论文差距、局限与升级路径 |
+| `docs/develop/ext-image-gate-eval.md` | EXT 图片门控无人工标注评测：L1/L2/L3 方案、弱标签口径、L2 结果与调参建议、复现 |
+| `docs/develop/qa-ingest.md` | QA×EXT×MAP 问题摄取契约与 EXT 实现：`/internal/chunks/ingest`、kind=qa、doc_id 放开、检索默认排除 qa |
 | `docs/develop/module-mindmap.md` | MAP 模块开发文档：AI 建图、图谱 CRUD、画布 |
 | `docs/develop/module-qa.md` | QA 模块开发文档：问答编排、SSE、adopt 流程 |
 | `docs/develop/module-ui.md` | UI 模块开发文档：路由信息架构、三栏主工作区、设计系统 |

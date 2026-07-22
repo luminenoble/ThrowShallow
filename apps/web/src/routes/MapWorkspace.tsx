@@ -276,7 +276,14 @@ export function MapWorkspace() {
           docId={viewer.split(':')[0]}
           page={Number(viewer.split(':')[1])}
           bbox={anchor?.bbox ?? null}
-          onClose={() => patch({ viewer: undefined })}
+          onPageChange={(nextPage) => {
+            setAnchor(null);
+            patch({ viewer: `${viewer.split(':')[0]}:${nextPage}` });
+          }}
+          onClose={() => {
+            setAnchor(null);
+            patch({ viewer: undefined });
+          }}
         />
       )}
     </Layout>

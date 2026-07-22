@@ -10,6 +10,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.db import get_session
+from app.core.events import get_event_bus
 from app.core.rbac import (
     RoleContext,
     assert_member,
@@ -28,6 +29,7 @@ from app.modules.mindmap.service import get_map_writer, map_store
 
 router = APIRouter(tags=["mindmap"])
 
+
 async def _resolve_kb(session: AsyncSession, value: str) -> str | None:
     fixture_kb = kb_of(value)
     if fixture_kb:
@@ -41,6 +43,15 @@ async def _resolve_kb(session: AsyncSession, value: str) -> str | None:
 # 资源→kb 解析器
 register_kb_resolver("node_id", _resolve_kb)
 register_kb_resolver("edge_id", _resolve_kb)
+
+
+async def _emit_map_change(kb_id: str, actor_id: str, node_ids: list[str], op: str) -> None:
+    await get_event_bus().emit(
+        kb_id,
+        "map.node_changed",
+        {"node_ids": node_ids, "op": op},
+        actor_id=actor_id,
+    )
 
 
 class NodeCreateIn(BaseModel):
@@ -70,6 +81,18 @@ class EdgeCreateIn(BaseModel):
     relation: str = "contains"
 
 
+class NodeMergeIn(BaseModel):
+    source_id: str
+    target_version: int
+    source_version: int
+
+
+class NodeMergeOut(BaseModel):
+    node: MapNode
+    removed_node_id: str
+    edges: list[MapEdge]
+
+
 @router.get("/kbs/{kb_id}/map")
 async def get_map(kb_id: str, ctx: RoleContext = Depends(require_role("viewer"))) -> dict:
     del ctx
@@ -79,8 +102,7 @@ async def get_map(kb_id: str, ctx: RoleContext = Depends(require_role("viewer"))
     nodes = {node.id: _db_node_out(node) for node in persisted_nodes}
     nodes.update({node["id"]: MapNode(**node) for node in map_store.nodes_for(kb_id)})
     edges = {
-        edge.id: MapEdge.model_validate(edge, from_attributes=True)
-        for edge in persisted_edges
+        edge.id: MapEdge.model_validate(edge, from_attributes=True) for edge in persisted_edges
     }
     edges.update({edge["id"]: MapEdge(**edge) for edge in map_store.edges_for(kb_id)})
     return {
@@ -97,6 +119,7 @@ async def create_node(
 ) -> MapNode:
     await assert_member(session, body.kb_id, user.id, "editor")
     node = map_store.create_node(body.kb_id, body.model_dump())
+    await _emit_map_change(body.kb_id, user.id, [node["id"]], "create")
     return MapNode(**node)
 
 
@@ -129,6 +152,7 @@ async def update_node(
             detail={"current_version": node["version"], "node": MapNode(**node).model_dump()},
         )
     updated = map_store.update_node(node_id, body.version, body.model_dump())
+    await _emit_map_change(ctx.kb_id, ctx.user.id, [node_id], "update")
     return MapNode(**updated)
 
 
@@ -137,6 +161,43 @@ async def delete_node(
     node_id: str, cascade: bool = False, ctx: RoleContext = Depends(require_role("editor"))
 ) -> None:
     map_store.delete_node(node_id, cascade=cascade)
+    await _emit_map_change(ctx.kb_id, ctx.user.id, [node_id], "delete")
+
+
+@router.post("/map/nodes/{node_id}/merge", response_model=NodeMergeOut)
+async def merge_nodes(
+    node_id: str,
+    body: NodeMergeIn,
+    ctx: RoleContext = Depends(require_role("editor")),
+) -> NodeMergeOut:
+    """把一个相近知识点合并到当前节点，保留目标节点并迁移关联资料和边。"""
+    from app.core.errors import ConflictError, NotFoundError, ValidationFailed
+
+    if node_id == body.source_id:
+        raise ValidationFailed("不能合并同一个节点", code="NODE_MERGE_INVALID")
+    target = map_store.get_node(node_id)
+    source = map_store.get_node(body.source_id)
+    if target is None or source is None:
+        raise NotFoundError("待合并节点不存在", code="NODE_NOT_FOUND")
+    if target["kb_id"] != source["kb_id"]:
+        raise ValidationFailed("只能合并同一知识库中的节点", code="NODE_MERGE_INVALID")
+    if target["version"] != body.target_version or source["version"] != body.source_version:
+        raise ConflictError(
+            "节点已被其他成员修改，请刷新后重试",
+            code="VERSION_CONFLICT",
+            detail={
+                "target": MapNode(**target).model_dump(),
+                "source": MapNode(**source).model_dump(),
+            },
+        )
+
+    node, edges = map_store.merge_nodes(node_id, body.source_id)
+    await _emit_map_change(target["kb_id"], ctx.user.id, [node_id, body.source_id], "merge")
+    return NodeMergeOut(
+        node=MapNode(**node),
+        removed_node_id=body.source_id,
+        edges=[MapEdge(**edge) for edge in edges],
+    )
 
 
 @router.get("/map/nodes/{node_id}/sources")
@@ -191,12 +252,17 @@ async def create_edge(
 ) -> MapEdge:
     await assert_member(session, body.kb_id, user.id, "editor")
     edge = map_store.create_edge(body.kb_id, body.model_dump())
+    await _emit_map_change(body.kb_id, user.id, [edge["src"], edge["dst"]], "edge_create")
     return MapEdge(**edge)
 
 
 @router.delete("/map/edges/{edge_id}", status_code=204)
 async def delete_edge(edge_id: str, ctx: RoleContext = Depends(require_role("editor"))) -> None:
+    edge = map_store.edges.get(edge_id)
     map_store.delete_edge(edge_id)
+    await _emit_map_change(
+        ctx.kb_id, ctx.user.id, [edge["src"], edge["dst"]] if edge else [], "edge_delete"
+    )
 
 
 @router.post("/kbs/{kb_id}/map/rebuild", status_code=202)

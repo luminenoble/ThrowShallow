@@ -120,12 +120,12 @@ MSW 同步实现消息序号、真实新节点/边创建和幂等 adopt，前端
 
 ## 数据库迁移
 
-新增迁移 `0002_qa_adopt_pipeline`：
+新增迁移 `0005_qa_adopt_pipeline`（合并后承接 `0004_qa_chunk`）：
 
 - `qa_messages.sequence_no` 与线程内唯一约束；
 - `qa_messages.evidence_chunk_ids`；
 - `chunks.doc_id` 改为可空；
-- `chunks.idempotency_key`、`chunks.provenance` 与知识库内唯一约束；
+- `chunks.idempotency_key`、问题来源/消息关联字段与知识库内唯一约束；
 - `map_nodes.idempotency_key` 与知识库内唯一约束。
 
 由于初始迁移 `0001_initial` 使用运行时 `Base.metadata.create_all`，0002 会先检查列和约束是否存在：新库避免重复添加，旧库执行增量升级和消息序号回填。已使用 SQLite 分别验证新库 upgrade/downgrade，以及含同时间戳旧消息的 0001 → 0002 升级；旧消息结果稳定为 `user(1) → assistant(2)`。
@@ -136,7 +136,7 @@ MSW 同步实现消息序号、真实新节点/边创建和幂等 adopt，前端
 
 ### 新增文件
 
-- `apps/api/alembic/versions/0002_qa_adopt_pipeline.py`
+- `apps/api/alembic/versions/0005_qa_adopt_pipeline.py`
 - `apps/api/tests/test_question_ingest.py`
 - `apps/api/tests/test_qa_adopt.py`
 - `apps/web/src/features/qa/messageOrder.ts`

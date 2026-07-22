@@ -1,7 +1,7 @@
-"""加载 fixtures/demo-kb 演示种子（用户/知识库/成员）到数据库，幂等。
+"""加载 fixtures/demo-kb 演示种子（用户/知识库/成员/讲义文档链）到数据库，幂等。
 
 用法：`uv run python scripts/seed_demo.py`（本地）；容器内迁移完成后自动执行。
-stub 端点的文档/导图/问答内容直接从 fixtures 读取，无需入库。
+EXT 端点走 DB 查询，讲义 fixtures 随种子入库；导图/问答 stub 仍直接读 fixtures。
 """
 
 from __future__ import annotations

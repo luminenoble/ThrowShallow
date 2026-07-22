@@ -105,6 +105,37 @@ class MapStore:
     def delete_edge(self, edge_id: str) -> None:
         self.edges.pop(edge_id, None)
 
+    def merge_nodes(self, target_id: str, source_id: str) -> tuple[dict, list[dict]]:
+        """将 source 合入 target，并将关联边重定向到保留节点。"""
+        target = self.nodes[target_id]
+        source = self.nodes[source_id]
+
+        def unique_refs(*ref_lists: list[str]) -> list[str]:
+            return list(dict.fromkeys(ref for refs in ref_lists for ref in refs))
+
+        target["chunk_refs"] = unique_refs(target["chunk_refs"], source["chunk_refs"])
+        target["image_refs"] = unique_refs(target["image_refs"], source["image_refs"])
+        target["meta"] = {
+            **target.get("meta", {}),
+            "merged_node_ids": unique_refs(
+                target.get("meta", {}).get("merged_node_ids", []), [source_id]
+            ),
+        }
+        target["version"] += 1
+
+        rewritten: dict[tuple[str, str, str], dict] = {}
+        for edge in self.edges.values():
+            src = target_id if edge["src"] == source_id else edge["src"]
+            dst = target_id if edge["dst"] == source_id else edge["dst"]
+            # 合并后指向自身的边没有知识表达意义；相同关系只保留一条。
+            if src == dst:
+                continue
+            rewritten.setdefault((src, dst, edge["relation"]), {**edge, "src": src, "dst": dst})
+
+        self.nodes.pop(source_id)
+        self.edges = {edge["id"]: edge for edge in rewritten.values()}
+        return target, self.edges_for(target["kb_id"])
+
 
 map_store = MapStore()
 
@@ -119,9 +150,7 @@ class DatabaseMapWriter:
 
     async def create_qa_node(self, command: QaNodeCreateCommand) -> QaNodeCreateResult:
         async with self._sf() as session:
-            existing = await _node_by_idempotency(
-                session, command.kb_id, command.idempotency_key
-            )
+            existing = await _node_by_idempotency(session, command.kb_id, command.idempotency_key)
             if existing is not None:
                 parent_id = await _parent_for(session, existing.id)
                 return QaNodeCreateResult(_node_schema(existing), False, parent_id)
@@ -210,9 +239,7 @@ async def _node_by_idempotency(
     ).scalar_one_or_none()
 
 
-async def _resolve_parent(
-    session: AsyncSession, kb_id: str, parent_node_id: str | None
-) -> MapNode:
+async def _resolve_parent(session: AsyncSession, kb_id: str, parent_node_id: str | None) -> MapNode:
     if parent_node_id:
         parent = await session.get(MapNode, parent_node_id)
         if parent is None or parent.kb_id != kb_id:

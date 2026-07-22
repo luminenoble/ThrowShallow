@@ -4,6 +4,7 @@ import type { MapEdge, MapGraph, MapNode } from '@/shared/api/types';
 
 import {
   addMapChild,
+  getGraphDescendants,
   removeMapEdge,
   removeMapNode,
   replaceMapChild,
@@ -29,6 +30,27 @@ const child: MapNode = { ...parent, id: 'child', title: '子节点', node_type: 
 const edge: MapEdge = { id: 'edge', src: parent.id, dst: child.id, relation: 'contains' };
 
 describe('mindmap graph cache helpers', () => {
+  it('collects descendants across hierarchy and attached-card relations', () => {
+    const edges: MapEdge[] = [
+      { id: 'a', src: 'chapter', dst: 'concept', relation: 'contains' },
+      { id: 'b', src: 'concept', dst: 'example', relation: 'contains' },
+      { id: 'c', src: 'chapter', dst: 'related', relation: 'related' },
+    ];
+
+    expect(getGraphDescendants(edges, 'chapter')).toEqual(
+      new Set(['concept', 'example', 'related']),
+    );
+  });
+
+  it('stops safely when directed relations contain a cycle', () => {
+    const edges: MapEdge[] = [
+      { id: 'a', src: 'root', dst: 'child', relation: 'contains' },
+      { id: 'b', src: 'child', dst: 'root', relation: 'related' },
+    ];
+
+    expect(getGraphDescendants(edges, 'root')).toEqual(new Set(['child']));
+  });
+
   it('replaces an updated node without changing edges', () => {
     const graph: MapGraph = { nodes: [parent], edges: [] };
     const updated = { ...parent, title: '新标题', version: 2 };

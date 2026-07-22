@@ -27,6 +27,36 @@ const qaMessages = (fixtures.qa.messages as any[]).map((message) => {
   qaSequenceByThread.set(message.thread_id, sequenceNo);
   return { ...message, sequence_no: sequenceNo };
 });
+const mockDocuments: any[] = [
+  { ...fixtures.documents.document },
+  {
+    id: 'mock-document-processing',
+    kb_id: fixtures.kb.kb.id,
+    filename: '进程同步专题.pptx',
+    type: 'pptx',
+    status: 'processing',
+    page_count: 28,
+  },
+  {
+    id: 'mock-document-failed',
+    kb_id: fixtures.kb.kb.id,
+    filename: '损坏的课堂扫描件.pdf',
+    type: 'pdf',
+    status: 'failed',
+    page_count: 0,
+  },
+];
+
+interface MockUploadTask {
+  taskId: string;
+  documentId: string;
+  kbId: string;
+  filename: string;
+  type: string;
+  polls: number;
+}
+
+const mockUploadTasks = new Map<string, MockUploadTask>();
 
 let seq = 1;
 const uid = () => `gen-${Date.now()}-${seq++}`;
@@ -323,18 +353,150 @@ export const handlers = [
     return HttpResponse.json({ ...kb, role: roleOf(kbId, u.id) });
   }),
 
-  http.get(`${BASE}/kbs/:id/documents`, ({ params }) => {
-    const items = params.id === fixtures.kb.kb.id ? [fixtures.documents.document] : [];
+  http.post(`${BASE}/kbs/:id/documents`, async ({ request, params }) => {
+    const user = userFromAuth(request);
+    const kbId = String(params.id);
+    const role = user ? roleOf(kbId, user.id) : null;
+    if (!user) return err(401, 'AUTH_REQUIRED', '未登录');
+    if (!role || !['owner', 'editor'].includes(role)) {
+      return err(403, 'ROLE_REQUIRED', '需要 Editor 或 Owner 权限');
+    }
+    const formData = await request.formData();
+    const file = formData.get('file');
+    if (!(file instanceof File)) return err(400, 'FILE_REQUIRED', '请选择需要上传的文件');
+
+    const taskId = uid();
+    const documentId = uid();
+    mockUploadTasks.set(taskId, {
+      taskId,
+      documentId,
+      kbId,
+      filename: file.name,
+      type: file.name.split('.').pop()?.toLowerCase() || 'file',
+      polls: 0,
+    });
+    return HttpResponse.json({ task_id: taskId }, { status: 202 });
+  }),
+
+  http.get(`${BASE}/tasks/:id`, ({ request, params }) => {
+    const user = userFromAuth(request);
+    if (!user) return err(401, 'AUTH_REQUIRED', '未登录');
+    const task = mockUploadTasks.get(String(params.id));
+    if (!task) return err(404, 'TASK_NOT_FOUND', '任务不存在');
+    if (!roleOf(task.kbId, user.id)) return err(403, 'KB_FORBIDDEN', '无权查看该任务');
+
+    task.polls += 1;
+    if (task.polls >= 3) {
+      if (!mockDocuments.some((document) => document.id === task.documentId)) {
+        mockDocuments.unshift({
+          id: task.documentId,
+          kb_id: task.kbId,
+          filename: task.filename,
+          type: task.type,
+          status: 'done',
+          page_count: 3,
+        });
+      }
+      return HttpResponse.json({
+        status: 'done',
+        progress: 1,
+        stage: 'done',
+        result_ref: { document_id: task.documentId },
+        error: null,
+      });
+    }
+    if (task.polls === 2) {
+      return HttpResponse.json({
+        status: 'running',
+        progress: 0.72,
+        stage: 'chunking',
+        result_ref: null,
+        error: null,
+      });
+    }
+    return HttpResponse.json({
+      status: 'running',
+      progress: 0.3,
+      stage: 'ocr',
+      result_ref: null,
+      error: null,
+    });
+  }),
+
+  http.get(`${BASE}/kbs/:id/documents`, ({ request, params }) => {
+    const user = userFromAuth(request);
+    if (!user) return err(401, 'AUTH_REQUIRED', '未登录');
+    const kbId = String(params.id);
+    if (!roleOf(kbId, user.id)) return err(403, 'KB_FORBIDDEN', '无权访问该知识库');
+    const items = mockDocuments.filter((document) => document.kb_id === kbId);
     return HttpResponse.json(page(items));
   }),
 
-  http.get(`${BASE}/documents/:id`, ({ params }) => {
-    const doc = fixtures.documents.document;
-    if (params.id !== doc.id) return err(404, 'DOCUMENT_NOT_FOUND', '文档不存在');
-    return HttpResponse.json({ ...doc, pages: fixtures.documents.pages });
+  http.get(`${BASE}/documents/:id`, ({ request, params }) => {
+    const user = userFromAuth(request);
+    if (!user) return err(401, 'AUTH_REQUIRED', '未登录');
+    const doc = mockDocuments.find((document) => document.id === params.id);
+    if (!doc) return err(404, 'DOCUMENT_NOT_FOUND', '文档不存在');
+    if (!roleOf(doc.kb_id, user.id)) return err(403, 'KB_FORBIDDEN', '无权访问该文档');
+    return HttpResponse.json({
+      ...doc,
+      pages: doc.id === fixtures.documents.document.id ? fixtures.documents.pages : [],
+    });
   }),
 
-  http.get(`${BASE}/documents/:id/chunks`, ({ params }) => {
+  http.delete(`${BASE}/documents/:id`, ({ request, params }) => {
+    const user = userFromAuth(request);
+    if (!user) return err(401, 'AUTH_REQUIRED', '未登录');
+    const index = mockDocuments.findIndex((document) => document.id === params.id);
+    if (index < 0) return err(404, 'DOCUMENT_NOT_FOUND', '文档不存在');
+    const role = roleOf(mockDocuments[index].kb_id, user.id);
+    if (!role || !['owner', 'editor'].includes(role)) {
+      return err(403, 'ROLE_REQUIRED', '需要 Editor 或 Owner 权限');
+    }
+    mockDocuments.splice(index, 1);
+    return new HttpResponse(null, { status: 204 });
+  }),
+
+  http.get(`${BASE}/pages/:id/render`, ({ request, params }) => {
+    if (!userFromAuth(request)) return err(401, 'AUTH_REQUIRED', '未登录');
+    const pageMeta = fixtures.documents.pages.find((item) => item.id === params.id);
+    if (!pageMeta) return err(404, 'PAGE_NOT_FOUND', '页面不存在');
+
+    const pageNo = pageMeta.page_no;
+    const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="960" height="1358" viewBox="0 0 960 1358">
+      <rect width="960" height="1358" fill="#fffefa"/>
+      <rect x="74" y="72" width="8" height="62" rx="4" fill="#5b55d6"/>
+      <text x="106" y="98" fill="#77736b" font-family="Arial, Microsoft YaHei, sans-serif" font-size="20" letter-spacing="3">REVIEWAGENT · 操作系统讲义</text>
+      <text x="106" y="142" fill="#202124" font-family="Arial, Microsoft YaHei, sans-serif" font-size="34" font-weight="700">第 ${pageNo} 页 · 核心知识讲解</text>
+      <line x1="74" y1="184" x2="886" y2="184" stroke="#e5e1d8" stroke-width="2"/>
+      <text x="74" y="248" fill="#202124" font-family="Arial, Microsoft YaHei, sans-serif" font-size="27" font-weight="700">${pageMeta.ocr_text}</text>
+      <text x="74" y="302" fill="#4d4b46" font-family="Arial, Microsoft YaHei, sans-serif" font-size="21">本页内容由文档解析服务生成，用于知识节点的原文溯源。</text>
+      <text x="74" y="350" fill="#4d4b46" font-family="Arial, Microsoft YaHei, sans-serif" font-size="21">查看器会保持页面比例，并将引用坐标准确叠加在原文上。</text>
+      <rect x="74" y="420" width="812" height="196" rx="14" fill="#f6f4ef" stroke="#e5e1d8"/>
+      <text x="108" y="470" fill="#267a68" font-family="Arial, Microsoft YaHei, sans-serif" font-size="18" font-weight="700" letter-spacing="2">KNOWLEDGE NOTE</text>
+      <text x="108" y="522" fill="#202124" font-family="Arial, Microsoft YaHei, sans-serif" font-size="25" font-weight="700">概念、例题与考点都可以回到这一页核验</text>
+      <text x="108" y="568" fill="#4d4b46" font-family="Arial, Microsoft YaHei, sans-serif" font-size="20">分页、缩放和高亮定位不会改变知识引用的原始坐标。</text>
+      <line x1="74" y1="700" x2="886" y2="700" stroke="#e5e1d8" stroke-width="2"/>
+      <rect x="74" y="746" width="560" height="18" rx="9" fill="#d4cec2"/>
+      <rect x="74" y="792" width="720" height="14" rx="7" fill="#e5e1d8"/>
+      <rect x="74" y="832" width="680" height="14" rx="7" fill="#e5e1d8"/>
+      <rect x="74" y="872" width="740" height="14" rx="7" fill="#e5e1d8"/>
+      <rect x="74" y="912" width="610" height="14" rx="7" fill="#e5e1d8"/>
+      <text x="74" y="1280" fill="#77736b" font-family="Arial, Microsoft YaHei, sans-serif" font-size="18">ReviewAgent · 可追溯知识阅读</text>
+      <text x="862" y="1280" text-anchor="end" fill="#77736b" font-family="Arial, sans-serif" font-size="18">${pageNo} / ${fixtures.documents.document.page_count}</text>
+    </svg>`;
+
+    return new HttpResponse(svg, {
+      headers: { 'Content-Type': 'image/svg+xml; charset=utf-8', 'Cache-Control': 'no-store' },
+    });
+  }),
+
+  http.get(`${BASE}/documents/:id/chunks`, ({ request, params }) => {
+    const user = userFromAuth(request);
+    if (!user) return err(401, 'AUTH_REQUIRED', '未登录');
+    const document = mockDocuments.find((item) => item.id === params.id);
+    if (!document) return err(404, 'DOCUMENT_NOT_FOUND', '文档不存在');
+    if (!roleOf(document.kb_id, user.id)) return err(403, 'KB_FORBIDDEN', '无权访问该文档');
     const items = fixtures.chunks.filter((c: any) => c.doc_id === params.id);
     return HttpResponse.json(page(items));
   }),
@@ -344,6 +506,11 @@ export const handlers = [
     let pool = fixtures.chunks.filter((c: any) => c.kb_id === params.id);
     if (q) pool = pool.filter((c: any) => c.readable_md.toLowerCase().includes(q)) || pool;
     return HttpResponse.json({ items: pool.slice(0, 5), total: pool.length });
+  }),
+
+  http.get(`${BASE}/kbs/:id/events`, ({ request }) => {
+    if (!userFromAuth(request)) return err(401, 'AUTH_REQUIRED', '未登录');
+    return HttpResponse.json({ events: [], cursor: 0 });
   }),
 
   http.get(`${BASE}/kbs/:id/map`, ({ params }) => {
@@ -377,6 +544,64 @@ export const handlers = [
     mapDeletedNodeIds.delete(node.id);
     persistMapNodeOverrides();
     return HttpResponse.json(node, { status: 201 });
+  }),
+
+  http.post(`${BASE}/map/nodes/:id/merge`, async ({ request, params }) => {
+    const user = userFromAuth(request);
+    if (!user) return err(401, 'AUTH_REQUIRED', '未登录');
+
+    const target = findMapNode(String(params.id));
+    const body = (await request.json()) as any;
+    const source = findMapNode(String(body.source_id));
+    if (!target || !source) return err(404, 'NODE_NOT_FOUND', '待合并节点不存在');
+    if (target.id === source.id || target.kb_id !== source.kb_id) {
+      return err(400, 'NODE_MERGE_INVALID', '只能合并同一知识库中的不同节点');
+    }
+    const role = roleOf(target.kb_id, user.id);
+    if (role !== 'owner' && role !== 'editor') return err(403, 'ROLE_REQUIRED', '需要 Editor');
+    if (target.version !== body.target_version || source.version !== body.source_version) {
+      return HttpResponse.json(
+        { error: { code: 'VERSION_CONFLICT', message: '节点已被其他成员修改', detail: { target, source } } },
+        { status: 409 },
+      );
+    }
+
+    const previousMergedIds = Array.isArray(target.meta?.merged_node_ids)
+      ? target.meta.merged_node_ids
+      : [];
+    const merged = {
+      ...target,
+      version: target.version + 1,
+      chunk_refs: [...new Set([...(target.chunk_refs ?? []), ...(source.chunk_refs ?? [])])],
+      image_refs: [...new Set([...(target.image_refs ?? []), ...(source.image_refs ?? [])])],
+      meta: {
+        ...target.meta,
+        merged_node_ids: [...new Set([...previousMergedIds, source.id])],
+      },
+    };
+    const allEdges = mapEdgesFor(target.kb_id);
+    const unaffectedKeys = new Set(
+      allEdges
+        .filter((edge) => edge.src !== source.id && edge.dst !== source.id)
+        .map((edge) => `${edge.src}:${edge.dst}:${edge.relation}`),
+    );
+    for (const edge of allEdges.filter((item) => item.src === source.id || item.dst === source.id)) {
+      if (mapEdgeAdditions.has(edge.id)) mapEdgeAdditions.delete(edge.id);
+      else mapDeletedEdgeIds.add(edge.id);
+
+      const src = edge.src === source.id ? target.id : edge.src;
+      const dst = edge.dst === source.id ? target.id : edge.dst;
+      const key = `${src}:${dst}:${edge.relation}`;
+      if (src !== dst && !unaffectedKeys.has(key)) {
+        const edgeId = uid();
+        mapEdgeAdditions.set(edgeId, { id: edgeId, kb_id: target.kb_id, src, dst, relation: edge.relation });
+        unaffectedKeys.add(key);
+      }
+    }
+    mapNodeOverrides.set(target.id, merged);
+    mapDeletedNodeIds.add(source.id);
+    persistMapNodeOverrides();
+    return HttpResponse.json({ node: merged, removed_node_id: source.id, edges: mapEdgesFor(target.kb_id) });
   }),
 
   http.patch(`${BASE}/map/nodes/:id`, async ({ request, params }) => {
@@ -623,5 +848,4 @@ export const handlers = [
     return HttpResponse.json({ adopted_node_id: nodeId, message });
   }),
 
-  http.get(`${BASE}/kbs/:id/events`, () => HttpResponse.json({ events: [], cursor: 0 })),
 ];

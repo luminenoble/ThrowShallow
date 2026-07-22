@@ -90,6 +90,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/documents/{doc_id}/tree": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Document Tree */
+        get: operations["get_document_tree_api_v1_documents__doc_id__tree_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/health": {
         parameters: {
             query?: never;
@@ -135,6 +152,40 @@ export interface paths {
         put?: never;
         /** Analyze Image */
         post: operations["analyze_image_api_v1_images__image_id__analyze_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/images/{image_id}/thumb": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Image Thumb */
+        get: operations["get_image_thumb_api_v1_images__image_id__thumb_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/internal/chunks/ingest": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Ingest Chunk */
+        post: operations["ingest_chunk_api_v1_internal_chunks_ingest_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -562,6 +613,32 @@ export interface components {
             /** File */
             file: string;
         };
+        /** ChunkIngestIn */
+        ChunkIngestIn: {
+            /** Idempotency Key */
+            idempotency_key: string;
+            /** Kb Id */
+            kb_id: string;
+            /**
+             * Kind
+             * @default qa
+             * @enum {string}
+             */
+            kind: "concept" | "example" | "exam_question" | "qa";
+            provenance?: components["schemas"]["IngestProvenance"];
+            /** Text */
+            text: string;
+        };
+        /** ChunkIngestOut */
+        ChunkIngestOut: {
+            /** Anchors */
+            anchors?: components["schemas"]["SourceAnchor"][];
+            attachment?: components["schemas"]["IngestAttachment"];
+            /** Chunk Id */
+            chunk_id: string;
+            /** Created */
+            created: boolean;
+        };
         /** CompressIn */
         CompressIn: {
             /** Chunks */
@@ -589,6 +666,39 @@ export interface components {
              * @default 0
              */
             token_len: number;
+        };
+        /** DocumentDetailOut */
+        DocumentDetailOut: {
+            /** Filename */
+            filename: string;
+            /** Id */
+            id: string;
+            /** Kb Id */
+            kb_id: string;
+            /**
+             * Page Count
+             * @default 0
+             */
+            page_count: number;
+            /** Pages */
+            pages?: components["schemas"]["PageOut"][];
+            /** Status */
+            status: string;
+            /** Storage Key */
+            storage_key?: string | null;
+            /** Type */
+            type: string;
+            /** Uploader Id */
+            uploader_id?: string | null;
+        };
+        /** DocumentTreeOut */
+        DocumentTreeOut: {
+            /** Document Id */
+            document_id: string;
+            /** Roots */
+            roots?: components["schemas"]["TreeNodeOut"][];
+            /** Tree Version */
+            tree_version: number;
         };
         /** EdgeCreateIn */
         EdgeCreateIn: {
@@ -631,6 +741,33 @@ export interface components {
              * @enum {string}
              */
             vlm_status: "skipped" | "pending" | "done";
+        };
+        /** IngestAttachment */
+        IngestAttachment: {
+            /**
+             * Score
+             * @default 0
+             */
+            score: number;
+            /** Section Id */
+            section_id?: string | null;
+        };
+        /** IngestProvenance */
+        IngestProvenance: {
+            /** Answer Message Id */
+            answer_message_id?: string | null;
+            /** Cited Chunk Ids */
+            cited_chunk_ids?: string[];
+            /** Message Id */
+            message_id?: string | null;
+            /**
+             * Origin
+             * @default qa
+             * @enum {string}
+             */
+            origin: "qa" | "ext_auto";
+            /** Thread Id */
+            thread_id?: string | null;
         };
         /** InviteAcceptIn */
         InviteAcceptIn: {
@@ -792,6 +929,21 @@ export interface components {
             /** Version */
             version: number;
         };
+        /** PageOut */
+        PageOut: {
+            /** Doc Id */
+            doc_id: string;
+            /** Id */
+            id: string;
+            /** Kb Id */
+            kb_id: string;
+            /** Ocr Text */
+            ocr_text?: string | null;
+            /** Page No */
+            page_no: number;
+            /** Render Key */
+            render_key?: string | null;
+        };
         /** RegisterIn */
         RegisterIn: {
             /** Display Name */
@@ -856,6 +1008,37 @@ export interface components {
              */
             token_type: string;
             user: components["schemas"]["UserOut"];
+        };
+        /** TreeNodeOut */
+        TreeNodeOut: {
+            /** Children */
+            children?: components["schemas"]["TreeNodeOut"][];
+            /** Chunk Ids */
+            chunk_ids?: string[];
+            /** Id */
+            id: string;
+            /** Level */
+            level: string;
+            /** Page End */
+            page_end: number;
+            /** Page Start */
+            page_start: number;
+            /** Question Chunk Ids */
+            question_chunk_ids?: string[];
+            /**
+             * Summary Md
+             * @default
+             */
+            summary_md: string;
+            /** Title */
+            title: string;
+        };
+        /** UploadOut */
+        UploadOut: {
+            /** Doc Id */
+            doc_id: string;
+            /** Task Id */
+            task_id: string;
         };
         /** UserOut */
         UserOut: {
@@ -991,9 +1174,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": {
-                        [key: string]: unknown;
-                    };
+                    "application/json": components["schemas"]["DocumentDetailOut"];
                 };
             };
             /** @description Validation Error */
@@ -1056,6 +1237,37 @@ export interface operations {
                     "application/json": {
                         [key: string]: unknown;
                     };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_document_tree_api_v1_documents__doc_id__tree_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                doc_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DocumentTreeOut"];
                 };
             };
             /** @description Validation Error */
@@ -1140,6 +1352,70 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ImageAsset"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_image_thumb_api_v1_images__image_id__thumb_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                image_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    ingest_chunk_api_v1_internal_chunks_ingest_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ChunkIngestIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ChunkIngestOut"];
                 };
             };
             /** @description Validation Error */
@@ -1374,6 +1650,8 @@ export interface operations {
             query?: {
                 q?: string;
                 k?: number;
+                kinds?: string[] | null;
+                granularity?: string;
             };
             header?: never;
             path: {
@@ -1407,7 +1685,10 @@ export interface operations {
     };
     list_documents_api_v1_kbs__kb_id__documents_get: {
         parameters: {
-            query?: never;
+            query?: {
+                page?: number;
+                size?: number;
+            };
             header?: never;
             path: {
                 kb_id: string;
@@ -1459,9 +1740,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": {
-                        [key: string]: unknown;
-                    };
+                    "application/json": components["schemas"]["UploadOut"];
                 };
             };
             /** @description Validation Error */

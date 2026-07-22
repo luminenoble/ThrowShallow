@@ -57,8 +57,16 @@ class Retriever(Protocol):
     """EXT 实现，QA/MAP 消费。"""
 
     async def search(
-        self, kb_id: str, query: str, k: int, kinds: list[str] | None = None
-    ) -> list[Chunk]: ...
+        self,
+        kb_id: str,
+        query: str,
+        k: int,
+        kinds: list[str] | None = None,
+        granularity: str = "chunk",
+    ) -> list[Chunk]:
+        """granularity：chunk（默认，碎块）| section（返回 section 摘要作载体 Chunk）|
+        auto（宽泛问题自动升到 section）。section 结果的 id 为树节点 id，非存储 chunk。"""
+        ...
 
 
 @runtime_checkable

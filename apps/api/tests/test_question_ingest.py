@@ -23,7 +23,7 @@ def _payload(demo: dict, *, text: str = "什么是进程？") -> dict:
     }
 
 
-async def test_question_ingest_inherits_anchors_and_is_idempotent(client, demo):
+async def test_question_ingest_inherits_anchors_and_is_idempotent(client, demo, ai_mock):
     headers = auth_header(demo["OWNER"])
     first = await client.post("/internal/chunks/ingest", json=_payload(demo), headers=headers)
     assert first.status_code == 201
@@ -36,16 +36,14 @@ async def test_question_ingest_inherits_anchors_and_is_idempotent(client, demo):
     assert repeated.json()["chunk_id"] == first.json()["chunk_id"]
 
     async with async_session_maker() as session:
-        chunk = await session.scalar(
-            select(Chunk).where(Chunk.id == first.json()["chunk_id"])
-        )
+        chunk = await session.scalar(select(Chunk).where(Chunk.id == first.json()["chunk_id"]))
         assert chunk is not None
         assert chunk.kind == "qa"
         assert chunk.doc_id is None
-        assert chunk.provenance["message_id"] == "question-test"
+        assert chunk.qa_message_id == "question-test"
 
 
-async def test_question_ingest_rejects_conflict_and_invalid_citation(client, demo):
+async def test_question_ingest_rejects_conflict_and_invalid_citation(client, demo, ai_mock):
     headers = auth_header(demo["OWNER"])
     assert (
         await client.post("/internal/chunks/ingest", json=_payload(demo), headers=headers)
@@ -68,7 +66,7 @@ async def test_question_ingest_rejects_conflict_and_invalid_citation(client, dem
     assert response.json()["error"]["code"] == "INGEST_INVALID_CITATION"
 
 
-async def test_default_search_excludes_qa_and_explicit_search_includes_it(client, demo):
+async def test_default_search_excludes_qa_and_explicit_search_includes_it(client, demo, ai_mock):
     headers = auth_header(demo["OWNER"])
     created = await client.post("/internal/chunks/ingest", json=_payload(demo), headers=headers)
     chunk_id = created.json()["chunk_id"]

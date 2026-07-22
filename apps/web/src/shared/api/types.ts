@@ -109,6 +109,27 @@ export interface DocumentMeta {
   page_count: number;
 }
 
+export interface DocumentPage {
+  id: string;
+  doc_id: string;
+  kb_id: string;
+  page_no: number;
+  ocr_text?: string | null;
+  render_key?: string | null;
+}
+
+export interface DocumentDetail extends DocumentMeta {
+  pages: DocumentPage[];
+}
+
+export interface TaskStatus {
+  status: 'queued' | 'running' | 'done' | 'failed';
+  progress: number;
+  stage?: string | null;
+  result_ref?: Record<string, unknown> | null;
+  error?: string | null;
+}
+
 export interface SyncEventItem {
   cursor: number;
   kb_id: string;

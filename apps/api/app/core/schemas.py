@@ -24,13 +24,16 @@ class SourceAnchor(BaseModel):
 
 # ---- EXT 产出 ----
 
+# qa：用户提问 / AI 自主提问派生的可检索问题块（见 docs/develop/qa-ingest.md）
 ChunkKind = Literal["concept", "example", "exam_question", "qa"]
 
 
 class Chunk(BaseModel):
     id: str
     kb_id: str
-    doc_id: str | None
+    # doc_id 仅 kind=qa 可为 null（问题不唯一属于某文档，来源经 anchors[].doc_id 表达）；
+    # concept/example/exam_question 由生产方（摄取管线/ingest 端点）保证非空。
+    doc_id: str | None = None
     readable_md: str
     summary: str
     anchors: list[SourceAnchor] = Field(default_factory=list)

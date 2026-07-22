@@ -56,6 +56,71 @@
         "title": "Body_upload_document_api_v1_kbs__kb_id__documents_post",
         "type": "object"
       },
+      "ChunkIngestIn": {
+        "properties": {
+          "idempotency_key": {
+            "title": "Idempotency Key",
+            "type": "string"
+          },
+          "kb_id": {
+            "title": "Kb Id",
+            "type": "string"
+          },
+          "kind": {
+            "default": "qa",
+            "enum": [
+              "concept",
+              "example",
+              "exam_question",
+              "qa"
+            ],
+            "title": "Kind",
+            "type": "string"
+          },
+          "provenance": {
+            "$ref": "#/components/schemas/IngestProvenance"
+          },
+          "text": {
+            "title": "Text",
+            "type": "string"
+          }
+        },
+        "required": [
+          "idempotency_key",
+          "kb_id",
+          "text"
+        ],
+        "title": "ChunkIngestIn",
+        "type": "object"
+      },
+      "ChunkIngestOut": {
+        "properties": {
+          "anchors": {
+            "items": {
+              "$ref": "#/components/schemas/SourceAnchor"
+            },
+            "title": "Anchors",
+            "type": "array"
+          },
+          "attachment": {
+            "$ref": "#/components/schemas/IngestAttachment"
+          },
+          "chunk_id": {
+            "title": "Chunk Id",
+            "type": "string"
+          },
+          "created": {
+            "title": "Created",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "chunk_id",
+          "created"
+        ],
+        "title": "ChunkIngestOut",
+        "type": "object"
+      },
       "CompressIn": {
         "properties": {
           "chunks": {
@@ -109,6 +174,98 @@
           "text"
         ],
         "title": "CompressedContext",
+        "type": "object"
+      },
+      "DocumentDetailOut": {
+        "properties": {
+          "filename": {
+            "title": "Filename",
+            "type": "string"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "kb_id": {
+            "title": "Kb Id",
+            "type": "string"
+          },
+          "page_count": {
+            "default": 0,
+            "title": "Page Count",
+            "type": "integer"
+          },
+          "pages": {
+            "items": {
+              "$ref": "#/components/schemas/PageOut"
+            },
+            "title": "Pages",
+            "type": "array"
+          },
+          "status": {
+            "title": "Status",
+            "type": "string"
+          },
+          "storage_key": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Storage Key"
+          },
+          "type": {
+            "title": "Type",
+            "type": "string"
+          },
+          "uploader_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Uploader Id"
+          }
+        },
+        "required": [
+          "id",
+          "kb_id",
+          "filename",
+          "type",
+          "status"
+        ],
+        "title": "DocumentDetailOut",
+        "type": "object"
+      },
+      "DocumentTreeOut": {
+        "properties": {
+          "document_id": {
+            "title": "Document Id",
+            "type": "string"
+          },
+          "roots": {
+            "items": {
+              "$ref": "#/components/schemas/TreeNodeOut"
+            },
+            "title": "Roots",
+            "type": "array"
+          },
+          "tree_version": {
+            "title": "Tree Version",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "document_id",
+          "tree_version"
+        ],
+        "title": "DocumentTreeOut",
         "type": "object"
       },
       "EdgeCreateIn": {
@@ -214,6 +371,83 @@
           "vlm_status"
         ],
         "title": "ImageAsset",
+        "type": "object"
+      },
+      "IngestAttachment": {
+        "properties": {
+          "score": {
+            "default": 0.0,
+            "title": "Score",
+            "type": "number"
+          },
+          "section_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Section Id"
+          }
+        },
+        "title": "IngestAttachment",
+        "type": "object"
+      },
+      "IngestProvenance": {
+        "properties": {
+          "answer_message_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Answer Message Id"
+          },
+          "cited_chunk_ids": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Cited Chunk Ids",
+            "type": "array"
+          },
+          "message_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Message Id"
+          },
+          "origin": {
+            "default": "qa",
+            "enum": [
+              "qa",
+              "ext_auto"
+            ],
+            "title": "Origin",
+            "type": "string"
+          },
+          "thread_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Thread Id"
+          }
+        },
+        "title": "IngestProvenance",
         "type": "object"
       },
       "InviteAcceptIn": {
@@ -642,6 +876,56 @@
         "title": "NodeUpdateIn",
         "type": "object"
       },
+      "PageOut": {
+        "properties": {
+          "doc_id": {
+            "title": "Doc Id",
+            "type": "string"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "kb_id": {
+            "title": "Kb Id",
+            "type": "string"
+          },
+          "ocr_text": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ocr Text"
+          },
+          "page_no": {
+            "title": "Page No",
+            "type": "integer"
+          },
+          "render_key": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Render Key"
+          }
+        },
+        "required": [
+          "id",
+          "kb_id",
+          "doc_id",
+          "page_no"
+        ],
+        "title": "PageOut",
+        "type": "object"
+      },
       "RegisterIn": {
         "properties": {
           "display_name": {
@@ -817,6 +1101,83 @@
           "user"
         ],
         "title": "TokenOut",
+        "type": "object"
+      },
+      "TreeNodeOut": {
+        "properties": {
+          "children": {
+            "items": {
+              "$ref": "#/components/schemas/TreeNodeOut"
+            },
+            "title": "Children",
+            "type": "array"
+          },
+          "chunk_ids": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Chunk Ids",
+            "type": "array"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "level": {
+            "title": "Level",
+            "type": "string"
+          },
+          "page_end": {
+            "title": "Page End",
+            "type": "integer"
+          },
+          "page_start": {
+            "title": "Page Start",
+            "type": "integer"
+          },
+          "question_chunk_ids": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Question Chunk Ids",
+            "type": "array"
+          },
+          "summary_md": {
+            "default": "",
+            "title": "Summary Md",
+            "type": "string"
+          },
+          "title": {
+            "title": "Title",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "title",
+          "level",
+          "page_start",
+          "page_end"
+        ],
+        "title": "TreeNodeOut",
+        "type": "object"
+      },
+      "UploadOut": {
+        "properties": {
+          "doc_id": {
+            "title": "Doc Id",
+            "type": "string"
+          },
+          "task_id": {
+            "title": "Task Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "task_id",
+          "doc_id"
+        ],
+        "title": "UploadOut",
         "type": "object"
       },
       "UserOut": {
@@ -1062,9 +1423,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "additionalProperties": true,
-                  "title": "Response Get Document Api V1 Documents  Doc Id  Get",
-                  "type": "object"
+                  "$ref": "#/components/schemas/DocumentDetailOut"
                 }
               }
             },
@@ -1136,6 +1495,53 @@
           }
         ],
         "summary": "List Chunks",
+        "tags": [
+          "extraction"
+        ]
+      }
+    },
+    "/api/v1/documents/{doc_id}/tree": {
+      "get": {
+        "operationId": "get_document_tree_api_v1_documents__doc_id__tree_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "doc_id",
+            "required": true,
+            "schema": {
+              "title": "Doc Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DocumentTreeOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Get Document Tree",
         "tags": [
           "extraction"
         ]
@@ -1250,6 +1656,97 @@
           }
         ],
         "summary": "Analyze Image",
+        "tags": [
+          "extraction"
+        ]
+      }
+    },
+    "/api/v1/images/{image_id}/thumb": {
+      "get": {
+        "operationId": "get_image_thumb_api_v1_images__image_id__thumb_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "image_id",
+            "required": true,
+            "schema": {
+              "title": "Image Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Get Image Thumb",
+        "tags": [
+          "extraction"
+        ]
+      }
+    },
+    "/api/v1/internal/chunks/ingest": {
+      "post": {
+        "operationId": "ingest_chunk_api_v1_internal_chunks_ingest_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ChunkIngestIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChunkIngestOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Ingest Chunk",
         "tags": [
           "extraction"
         ]
@@ -1591,6 +2088,35 @@
               "title": "K",
               "type": "integer"
             }
+          },
+          {
+            "in": "query",
+            "name": "kinds",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": "array"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Kinds"
+            }
+          },
+          {
+            "in": "query",
+            "name": "granularity",
+            "required": false,
+            "schema": {
+              "default": "chunk",
+              "title": "Granularity",
+              "type": "string"
+            }
           }
         ],
         "responses": {
@@ -1639,6 +2165,26 @@
             "schema": {
               "title": "Kb Id",
               "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "page",
+            "required": false,
+            "schema": {
+              "default": 1,
+              "title": "Page",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "size",
+            "required": false,
+            "schema": {
+              "default": 50,
+              "title": "Size",
+              "type": "integer"
             }
           }
         ],
@@ -1704,9 +2250,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "additionalProperties": true,
-                  "title": "Response Upload Document Api V1 Kbs  Kb Id  Documents Post",
-                  "type": "object"
+                  "$ref": "#/components/schemas/UploadOut"
                 }
               }
             },

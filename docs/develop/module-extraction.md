@@ -39,6 +39,8 @@ graph LR
 
 实现为 pipeline stage 链，每 stage 幂等（以 doc_id + stage 记录完成状态），失败可从断点重跑。任务进度按 stage 权重上报 `TaskPort`。
 
+切块与检索的结构化升级（outline/summarize stage、文档逻辑树、coarse-to-fine 检索）见 `ext-chunk-tree.md`。
+
 关键实现约定：
 
 - OCR 结果、页面渲染图、图片缩略图全部写 StoragePort 并落库引用，**同一文档只处理一次**
@@ -52,11 +54,13 @@ graph LR
 
 | 接口 | Demo 实现 | 升级实现（预留类名） |
 |---|---|---|
-| `ImageGate.ensure_analyzed` | 规则：`text_only`（图内 OCR 字符占比 > 0.7）或 `decorative`（面积 < 页面 3% 或纯色/logo）→ skipped；其余 pending，被调用时才走 VLM，结果缓存 | `LearnedRouterGate`（SAFE-Cascade 式 RF，特征：query、草稿置信度、图类别、OCR 覆盖率） |
+| `ImageGate.ensure_analyzed` | 规则：`decorative`（面积 < 页面 3%，或近纯色/接近空白）或 `text_only`（图区被页面文字层覆盖 > 0.7）→ skipped；其余 pending，被调用时才走 VLM，结果缓存 | `LearnedRouterGate`（SAFE-Cascade 式 RF，特征：query、草稿置信度、图类别、OCR 覆盖率） |
 | `ContextCompressor.compress` | 便宜 LLM 按 token_budget 改写压缩，保 anchor 映射 | `LongLLMLinguaCompressor`（问题感知 + 文档重排） |
 | 摄取期正文瘦身 | 可读化改写本身即压缩，不额外处理 | `LLMLingua2Rewriter`（任务无关压缩） |
 
 门控决策与结果必须写日志表 `GateDecision(image_id, query, features, decision, cost_saved)`——既是 Demo 展示素材（省了多少 VLM 调用），也是将来训 learned router 的训练集。
+
+门控两道关卡的度量口径、当前阈值与论文的差距、局限与升级路径见 `ext-image-gate.md`。
 
 ### AI 网关（基座职责）
 

@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
-import { ApiError, ApiNetworkError, apiFetch } from './client';
+import { ApiError, ApiNetworkError, apiFetch, apiFetchBlob } from './client';
 
 afterEach(() => {
   vi.unstubAllGlobals();
@@ -61,3 +61,45 @@ describe('apiFetch', () => {
     });
   });
 });
+
+describe('apiFetchBlob', () => {
+  it('携带登录凭证并返回二进制资源', async () => {
+    const fetchMock = vi.fn().mockResolvedValue(
+      new Response(new Blob(['page-image'], { type: 'image/png' }), {
+        status: 200,
+        headers: { 'Content-Type': 'image/png' },
+      }),
+    );
+    vi.stubGlobal('fetch', fetchMock);
+
+    const blob = await apiFetchBlob('/pages/page-1/render', { token: 'demo-token' });
+
+    expect(await blob.text()).toBe('page-image');
+    expect(fetchMock).toHaveBeenCalledOnce();
+    const init = fetchMock.mock.calls[0][1] as RequestInit;
+    expect(new Headers(init.headers).get('Authorization')).toBe('Bearer demo-token');
+  });
+
+  it('保留二进制接口的统一错误体', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi
+        .fn()
+        .mockResolvedValue(
+          HttpResponseJson({ error: { code: 'PAGE_NOT_FOUND', message: '页面不存在' } }, 404),
+        ),
+    );
+
+    await expect(apiFetchBlob('/pages/missing/render')).rejects.toMatchObject({
+      status: 404,
+      code: 'PAGE_NOT_FOUND',
+    });
+  });
+});
+
+function HttpResponseJson(body: unknown, status: number): Response {
+  return new Response(JSON.stringify(body), {
+    status,
+    headers: { 'Content-Type': 'application/json' },
+  });
+}
