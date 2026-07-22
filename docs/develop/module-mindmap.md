@@ -62,7 +62,7 @@ graph LR
 apps/api/app/modules/mindmap/
 ├── router.py            # map/nodes/edges/sources/rebuild
 ├── builder.py           # AI 建图管线
-├── graph_service.py     # GraphReader 实现 + 乐观锁逻辑
+├── service.py           # 数据库 CRUD、乐观锁逻辑；后续承载 GraphReader 实现
 └── schemas.py
 apps/api/app/core/events.py     # 基座职责: EventBus + events 端点
 apps/web/src/features/mindmap/
