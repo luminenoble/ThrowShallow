@@ -90,10 +90,14 @@ pnpm contracts:gen                # 重新生成 OpenAPI + TS 类型（改了端
   **DocLayNet**(`pierreguillou/DocLayNet-small`，非 gated)。train 691 页/8835 区域：substantive 图/表
   召回 0.741、Picture 原始召回 0.478 被白底小图标拉低；precision 0.219 是「把文本喂门控」的悲观口径
   （生产只对内嵌图决策），以召回为准。独立佐证 L2/L3：近纯色/小面积规则是误跳主因。
+- **L1b 跨域逐区域类别（零调用）——已跑**：**PubLayNet**(`ArvinZhuang/publaynet_bbox`，非 gated，科技论文)
+  同法跨域。train 700 页/5730 区域：needs_vlm 召回 0.906、Picture 召回 0.982（论文图大而密，不像商务文档满是
+  白底 logo → 图片召回从 DocLayNet 0.478 跃升）、precision 1.0；45 漏判里 41 张是白底稀疏 Table、全部命中近纯色
+  规则——跨域独立复现同一根因。取数用 `hf_hub_download` 单分片 + pyarrow（流式在抖动网络会 SSL EOF）。
 
 > 注：MMLongBench-Doc 正确 ID 为 `yubo2333/MMLongBench-Doc`（非 `mayubo2333/…`）。SlideVQA
-> （`NTT-hil-insight/SlideVQA`，gated）经核验无元素类别标注、不适配，L1 已改用 DocLayNet。
-> 门控纯逻辑已从 `images.py` 抽到 `image_gate.py`。三路线复现与口径全在 `ext-image-gate-eval.md`。
+> （`NTT-hil-insight/SlideVQA`，gated）经核验无元素类别标注、不适配，L1 已改用 DocLayNet、L1b 再加 PubLayNet 跨域。
+> 门控纯逻辑已从 `images.py` 抽到 `image_gate.py`。四路线（L1/L1b/L2/L3）复现与口径全在 `ext-image-gate-eval.md`。
 
 ## 文档索引（EXT 相关）
 

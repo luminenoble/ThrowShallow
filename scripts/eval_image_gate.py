@@ -671,14 +671,18 @@ def _l1_metrics(records: list[dict]) -> dict:
     }
 
 
-def render_l1_report(meta: dict, m: dict) -> str:
+def render_l1_report(
+    meta: dict, m: dict, *, title: str | None = None, note: str | None = None
+) -> str:
     c = m["confusion"]
-    L = ["# 图片门控 L1 评测报告（DocLayNet 逐区域类别 → 门控分类）\n"]
-    L.append(
-        "> 自动生成。DocLayNet 真实 PDF 页的逐区域类别框做金标：Picture/Table=needs_vlm、"
+    title = title or "图片门控 L1 评测报告（DocLayNet 逐区域类别 → 门控分类）"
+    note = note or (
+        "自动生成。DocLayNet 真实 PDF 页的逐区域类别框做金标：Picture/Table=needs_vlm、"
         "文本类=text_only（Formula 歧义排除）。对每区域用**真 PDF 文字层**算 text_overlap、"
-        "pymupdf 渲染算像素复杂度，喂线上 classify，产出分类混淆矩阵。\n"
+        "pymupdf 渲染算像素复杂度，喂线上 classify，产出分类混淆矩阵。"
     )
+    L = [f"# {title}\n"]
+    L.append(f"> {note}\n")
     L.append("## 数据\n")
     for k, v in meta.items():
         L.append(f"- {k}：{v}")
@@ -752,6 +756,150 @@ def cmd_l1(args) -> None:
         encoding="utf-8",
     )
     print(f"L1 报告 → {args.report}", file=sys.stderr)
+    print(report)
+
+
+# --------------------------------------------------------------------------- #
+# L1b：PubLayNet 逐区域类别 → 门控分类（跨域佐证：科技论文 vs DocLayNet 商务文档）
+# --------------------------------------------------------------------------- #
+# PubLayNet（PubMed 科技论文版面）只有 5 类：figure/table/text/title/list，无 Formula。
+# 与 DocLayNet L1 同法：figure/table=needs_vlm、text/title/list=text_only。
+# 差异：PubLayNet 只发整页 JPEG（无 PDF 文字层），故 text_overlap 用**标注文本框**作代理
+# （门控 TEXT_OVERLAP 规则在 born-digital 上本就几乎不触发，代理对首要召回指标影响甚微）；
+# 区域像素由 pymupdf 把 JPEG 当单页图文档 get_pixmap(clip=) 渲染，与 DocLayNet 同管线。
+PLN_VISUAL = {"figure", "table"}
+PLN_TEXT = {"text", "title", "list"}
+# 归一到 DocLayNet 类名，直接复用 _l1_metrics（其 picture/table_recall 认 "Picture"/"Table"）
+PLN_CANON = {
+    "figure": "Picture", "table": "Table",
+    "text": "Text", "title": "Title", "list": "List-item",
+}
+
+
+def _pln_gold_canon(cat: str) -> tuple[str, str] | None:
+    """PubLayNet 类别 → (gold, 归一类名)；未知类返回 None（跳过）。"""
+    c = cat.strip().lower()
+    if c not in PLN_CANON:
+        return None
+    return ("needs_vlm" if c in PLN_VISUAL else "text_only", PLN_CANON[c])
+
+
+def _pln_page_records(gate, img_bytes: bytes, bboxes: list, cats: list) -> list[dict]:
+    """把整页 JPEG 当单页图文档，逐区域算门控特征（bbox 为图像像素 xyxy）→ classify。"""
+    recs: list[dict] = []
+    with pymupdf.open(stream=img_bytes, filetype="jpeg") as doc:
+        page = doc[0]
+        pr = page.rect
+        page_area = max(pr.width * pr.height, 1e-6)
+        # 文本类区域框作 text_overlap 代理「文字层」
+        text_words = [
+            tuple(bb) for bb, c in zip(bboxes, cats, strict=False)
+            if str(c).strip().lower() in PLN_TEXT and len(bb) == 4
+        ]
+        for bb, c in zip(bboxes, cats, strict=False):
+            gc = _pln_gold_canon(str(c))
+            if gc is None or len(bb) != 4:
+                continue
+            gold, canon = gc
+            x0, y0, x1, y1 = (float(v) for v in bb)
+            rect = pymupdf.Rect(x0, y0, x1, y1) & pr  # 钳到页内
+            if rect.is_empty or rect.width <= 0 or rect.height <= 0:
+                continue
+            area_ratio = gate._area(rect) / page_area
+            text_overlap = gate._text_overlap(text_words, rect)
+            try:
+                pix = page.get_pixmap(matrix=pymupdf.Matrix(2, 2), clip=rect)
+                std, dom = (
+                    gate._visual_complexity(pix) if pix.width and pix.height else (1.0, 0.0)
+                )
+            except Exception:  # noqa: BLE001
+                std, dom = 1.0, 0.0
+            feats = gate.ImageFeatures(area_ratio, text_overlap, std, dom, 1)
+            _, vlm_status = gate.classify(feats)
+            recs.append(
+                {
+                    "category": canon,
+                    "gold": gold,
+                    "pred": "needs_vlm" if vlm_status == "pending" else "skip",
+                    "area_ratio": round(area_ratio, 4),
+                    "text_overlap": round(text_overlap, 4),
+                    "std": round(std, 4),
+                    "dom": round(dom, 4),
+                }
+            )
+    return recs
+
+
+def _pln_image_bytes(img) -> bytes | None:
+    """parquet 里 HF Image 列是 struct<bytes,path>；容错直接给 bytes 的情形。"""
+    if isinstance(img, dict):
+        return img.get("bytes")
+    if isinstance(img, (bytes, bytearray)):
+        return bytes(img)
+    return None
+
+
+def cmd_l1_pln(args) -> None:
+    """PubLayNet 逐区域类别 → 门控分类（跨域佐证 DocLayNet L1）。
+
+    走 hf_hub_download 取单个 parquet 分片（可断点续传，比流式抗抖动）→ pyarrow 逐批本地读。
+    """
+    import pyarrow.parquet as pq
+    from huggingface_hub import hf_hub_download
+
+    gate = load_gate()
+    path = args.local or hf_hub_download(args.repo, args.shard, repo_type="dataset")
+    split_label = "train" if "train" in Path(args.shard).name else "test"
+    pf = pq.ParquetFile(path)
+    cols = [c for c in ("image", "bbox", "categories", "file_id") if c in pf.schema_arrow.names]
+    records: list[dict] = []
+    n_pages = 0
+    done = False
+    for batch in pf.iter_batches(batch_size=32, columns=cols):
+        if done:
+            break
+        for row in batch.to_pylist():
+            if args.limit and n_pages >= args.limit:
+                done = True
+                break
+            img_bytes = _pln_image_bytes(row.get("image"))
+            bboxes, cats = row.get("bbox") or [], row.get("categories") or []
+            if not img_bytes or not bboxes:
+                continue
+            try:
+                records += _pln_page_records(gate, img_bytes, bboxes, cats)
+            except Exception as e:  # noqa: BLE001
+                print(f"  [skip] {row.get('file_id', '?')}: {e}", file=sys.stderr)
+            n_pages += 1
+            if n_pages % 100 == 0:
+                print(f"  ...{n_pages} 页, {len(records)} 区域", file=sys.stderr)
+    meta = {
+        "数据集": f"{args.repo}（PubLayNet / PubMed 科技论文版面）",
+        "split": split_label,
+        "分片": args.shard,
+        "页数": n_pages,
+        "区域数": len(records),
+        "映射": "figure/table=needs_vlm；text/title/list=text_only（无 Formula 类）",
+        "text_overlap": "代理（标注文本框），PubLayNet 无 PDF 文字层",
+    }
+    metrics = _l1_metrics(records)
+    report = render_l1_report(
+        meta, metrics,
+        title="图片门控 L1b 评测报告（PubLayNet 逐区域类别 → 门控分类）",
+        note=(
+            "自动生成。PubLayNet 科技论文整页 JPEG + 逐区域类别框做金标（figure/table=needs_vlm、"
+            "text/title/list=text_only）。text_overlap 用标注文本框作代理（无 PDF 文字层），"
+            "区域像素由 pymupdf 渲染。**跨域佐证** DocLayNet L1：验证「近纯色/小面积规则"
+            "是误跳主因」在科技论文域是否复现。"
+        ),
+    )
+    Path(args.report).parent.mkdir(parents=True, exist_ok=True)
+    Path(args.report).write_text(report, encoding="utf-8")
+    Path(args.json).write_text(
+        json.dumps({"meta": meta, "metrics": metrics}, ensure_ascii=False, indent=2),
+        encoding="utf-8",
+    )
+    print(f"L1b 报告 → {args.report}", file=sys.stderr)
     print(report)
 
 
@@ -1052,6 +1200,17 @@ def main() -> None:
     p1.add_argument("--report", default="out/l1-report.md", help="markdown 报告")
     p1.add_argument("--json", default="out/l1-metrics.json", help="机读指标")
     p1.set_defaults(func=cmd_l1)
+
+    p1b = sub.add_parser("l1-pln", help="PubLayNet 逐区域类别 → 门控分类（跨域佐证）")
+    p1b.add_argument("--repo", default="ArvinZhuang/publaynet_bbox", help="HF 数据集 repo")
+    p1b.add_argument(
+        "--shard", default="data/train-00000-of-00206.parquet", help="下载的 parquet 分片路径"
+    )
+    p1b.add_argument("--local", help="本地已下载的 parquet 路径（跳过下载）")
+    p1b.add_argument("--limit", type=int, default=700, help="只跑前 N 页")
+    p1b.add_argument("--report", default="out/l1-pln-report.md", help="markdown 报告")
+    p1b.add_argument("--json", default="out/l1-pln-metrics.json", help="机读指标")
+    p1b.set_defaults(func=cmd_l1_pln)
 
     p3 = sub.add_parser("l3", help="反事实图消融（图遮蔽 VLM 金标）")
     p3.add_argument("--snapshot", help="MMLongBench-Doc 快照目录")

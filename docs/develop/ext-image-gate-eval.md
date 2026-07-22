@@ -12,6 +12,7 @@
 | L2 证据模态弱标签 | MMLongBench-Doc（`yubo2333/MMLongBench-Doc`，非 gated） | 每题 `evidence_sources`+`evidence_pages` → 页级「需看图」弱标签 | 零 | **已跑**（本机，134/135 PDF） |
 | L3 反事实图遮蔽 | MMLongBench-Doc（同上） | 整页 vs 遮内嵌图，VLM 答案是否翻转 → 图的**效用**金标 | 跑 VLM | **已跑**（MiniMax-M3，60 页抽样） |
 | L1 逐区域类别 | DocLayNet（`pierreguillou/DocLayNet-small`，非 gated） | 逐区域类别框 Picture/Table=needs_vlm、文本类=text_only | 零 | **已跑**（train 691 页 / 8835 区域） |
+| L1b 跨域逐区域类别 | PubLayNet（`ArvinZhuang/publaynet_bbox`，非 gated） | 同 L1，科技论文域 figure/table=needs_vlm、text/title/list=text_only | 零 | **已跑**（train 700 页 / 5730 区域） |
 
 > 复用即真实：评测直接 import `pipeline/image_gate.py` 的 `iter_page_images`/`classify`/`ImageFeatures`，
 > 测的就是线上摄取期门控，不重实现。脚本 `scripts/eval_image_gate.py` 按文件路径直载该模块，
@@ -158,6 +159,62 @@ Caption 0.13、Title/Section-header/Page-header/footer/Footnote 近 0（文本/�
 ```bash
 uv run python scripts/eval_image_gate.py l1 --split train   # 自动下载 DocLayNet-small
 # --split test/val 更小更快；--limit N 只跑前 N 页
+```
+
+## L1b：PubLayNet 跨域逐区域类别（已跑）
+
+### 动机
+
+L1（DocLayNet）与 L2/L3 的语料以商务/政府/法律/手册/长文档为主。用**科技论文**版面
+（PubLayNet，PubMed 医学论文）做一份**跨域**逐区域分类，检验「近纯色/小面积规则是误跳主因」
+的结论是否随域迁移——同一门控纯函数、同一映射，只换语料。
+
+### 方法
+
+`ArvinZhuang/publaynet_bbox`（非 gated，parquet 分片；每行含整页 JPEG + xyxy 框 + 类别）。
+PubLayNet 只有 5 类：`figure/table` 记 needs_vlm、`text/title/list` 记 text_only（无 Formula）。
+与 DocLayNet 差异两点，均已在脚本处理并作口径说明：
+
+- **无 PDF 文字层**：PubLayNet 只发整页图，`text_overlap` 改用**标注文本框**作代理（门控
+  `TEXT_OVERLAP` 规则在 born-digital 上本就几乎不触发，对首要召回指标影响甚微）。
+- **像素来源**：把整页 JPEG 当单页图文档，`pymupdf` `get_pixmap(clip=框)` 渲染区域像素——
+  与 DocLayNet 同管线（渲染分辨率较低，见口径提醒）。
+- **取数**：`hf_hub_download` 取单个 parquet 分片（可断点续传，比流式抗网络抖动）→ pyarrow 逐批本地读。
+
+### 结果（PubLayNet train，700 页 / 5730 区域 / 478 图+表，默认阈值）
+
+| 指标 | 值 | 含义 |
+|---|---|---|
+| **needs_vlm 召回** | **0.906** | 图/表被正确路由到 pending（首要，远高于 DocLayNet 0.586） |
+| 大区域召回（≥5% 页） | 0.921 | 滤小图后的图/表召回 |
+| Picture 召回 | 0.982 | 科技论文图多为大而信息密的绘图/影像 → 几乎不误跳 |
+| Table 召回 | 0.839 | 漏的主要是白底稀疏表（见下） |
+| precision | 1.000 | FP=0，文本区无一送 VLM（口径提醒见下） |
+| F1 | 0.951 | |
+
+混淆：TP=433 FN=45 FP=0 TN=5252。**误跳分层**：45 个漏判里 **41 张是 Table、4 张是 Picture**；
+按成因 **41 张近纯色（`std≤0.06` 或 `dominant≥0.92`）、4 张小面积（<3%）**；其中 **37 张是面积≥5% 的
+大表且全部命中近纯色规则**。
+
+### 结论：跨域独立复现同一根因
+
+- **图片召回跨域大幅提升、且更安全**：Picture 召回 0.982（DocLayNet 仅 0.478）。差异揭示误跳的
+  **域依赖性**——DocLayNet 的低召回是被大量白底小 logo/图标拉低（那类「图」跳掉多属正确），而科技论文的
+  figure 是大而密的绘图/显微/图表，门控几乎不误伤。
+- **残余误跳仍是同一根因**：45 漏判的 41 张是**白底稀疏的大表**（灰度以白为主 → `dominant≥0.92`
+  命中近纯色规则被跳）。与 DocLayNet（白底小 logo）、L2（硬误跳 8.7%）、L3（金标误跳 5/30）**同一机制**：
+  近纯色规则偏激进。放松 `SOLID_DOMINANT_MIN`（0.92→0.95–0.98）几乎必然救回这些大表。
+- **precision=1.0 是双刃剑、非「分类更强」**：PubLayNet 整页 JPEG 分辨率较低，文本块渲染后灰度更白
+  → 一律近纯色被跳 → FP=0；但同一「白底即跳」也正是漏掉稀疏表的原因。故 precision 高与 Table 漏判
+  是一枚硬币两面，仍以**召回**为首要判据（DocLayNet precision 0.219 则因 PDF 矢量文本渲染更清晰、
+  std 更高被误送——两处 precision 都受渲染分辨率影响，不作横向可比）。
+
+### 复现
+
+```bash
+uv run --with pyarrow --with huggingface_hub --with pymupdf \
+  python scripts/eval_image_gate.py l1-pln --limit 700   # 自动下载单个 parquet 分片
+# --local <parquet 路径> 用已下载分片；--shard 换分片；--repo 换镜像
 ```
 
 ## L3：反事实图遮蔽（VLM 金标，已跑）

@@ -103,3 +103,43 @@ def test_hard_vs_benign_miss_stratification(ev):
     assert m["n_hard_miss"] == 1  # 仅 B
     assert m["n_benign_miss"] == 1  # 仅 A
     assert m["page_recall_visual"] == pytest.approx(1 / 3)
+
+
+def test_pln_gold_canon_mapping(ev):
+    """PubLayNet 类别 → (gold, 归一类名)；未知类返回 None。"""
+    assert ev._pln_gold_canon("figure") == ("needs_vlm", "Picture")
+    assert ev._pln_gold_canon("table") == ("needs_vlm", "Table")
+    assert ev._pln_gold_canon("Text") == ("text_only", "Text")  # 大小写不敏感
+    assert ev._pln_gold_canon("title") == ("text_only", "Title")
+    assert ev._pln_gold_canon("list") == ("text_only", "List-item")
+    assert ev._pln_gold_canon("caption") is None  # PubLayNet 无此类 → 跳过
+
+
+def test_pln_page_records_synthetic(ev):
+    """合成整页 JPEG（xyxy 框）：小图/表因面积被跳、纹理大图送 VLM、文本类归位。"""
+    import pymupdf
+
+    doc = pymupdf.open()
+    page = doc.new_page(width=300, height=300)
+    # 在 [10,10,110,110] 画黑白棋盘 → 高 std/低 dominant → 应 pending
+    for i in range(10):
+        for j in range(10):
+            if (i + j) % 2 == 0:
+                x, y = 10 + i * 10, 10 + j * 10
+                page.draw_rect(pymupdf.Rect(x, y, x + 10, y + 10), fill=(0, 0, 0), color=None)
+    img_bytes = page.get_pixmap().tobytes("jpg")
+    doc.close()
+
+    bboxes = [
+        [10, 10, 110, 110],    # figure：面积 0.111 且有纹理 → needs_vlm
+        [200, 200, 220, 220],  # table：面积 0.0044 < 3% → 被面积规则跳
+        [10, 150, 290, 180],   # text：白底纯色 → 跳（gold=text_only）
+    ]
+    cats = ["figure", "table", "text"]
+    recs = ev._pln_page_records(ev.load_gate(), img_bytes, bboxes, cats)
+    by = {r["category"]: r for r in recs}
+    assert len(recs) == 3
+    assert by["Picture"]["gold"] == "needs_vlm" and by["Picture"]["pred"] == "needs_vlm"
+    assert by["Table"]["gold"] == "needs_vlm" and by["Table"]["pred"] == "skip"  # 小面积误跳
+    assert by["Table"]["area_ratio"] < 0.03
+    assert by["Text"]["gold"] == "text_only"
