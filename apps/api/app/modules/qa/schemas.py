@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from uuid import uuid4
+
 from pydantic import BaseModel, Field
 
 from app.core.schemas import Chunk, Citation, MapNode
@@ -14,6 +16,7 @@ class ThreadCreateIn(BaseModel):
 class AskIn(BaseModel):
     question: str
     thread_id: str | None = None
+    request_id: str = Field(default_factory=lambda: str(uuid4()), min_length=1, max_length=128)
 
 
 class AdoptIn(BaseModel):
@@ -33,3 +36,4 @@ class QaAnswer(BaseModel):
     content_md: str
     citations: list[Citation] = Field(default_factory=list)
     evidence_chunk_ids: list[str] = Field(default_factory=list)
+    metrics: dict[str, float | int] = Field(default_factory=dict)

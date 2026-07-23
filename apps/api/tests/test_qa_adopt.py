@@ -81,6 +81,12 @@ async def test_adopt_creates_chunk_node_edge_writeback_and_event(client, demo, a
         assert chunk.doc_id is None and chunk.anchors
         assert edge is not None
         assert len(events) == 1
+        assert events[0].payload == {
+            "thread_id": message.thread_id,
+            "message_id": message_id,
+            "adopted_node_id": node_id,
+            "actor_id": demo["OWNER"],
+        }
 
     repeated = await client.post(
         f"/qa/messages/{message_id}/adopt",

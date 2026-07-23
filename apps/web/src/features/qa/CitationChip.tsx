@@ -1,7 +1,8 @@
 import { FileSearchOutlined, LinkOutlined } from '@ant-design/icons';
 import { useQuery } from '@tanstack/react-query';
 import { Button, Popover, Skeleton, Typography } from 'antd';
-import { Fragment } from 'react';
+import ReactMarkdown from 'react-markdown';
+import remarkGfm from 'remark-gfm';
 
 import type { Citation, MapNode, SourceAnchor } from '@/shared/api/types';
 import { useApiClient } from '@/shared/hooks';
@@ -19,7 +20,8 @@ export function CitationChip({ citation, index, onCitationClick }: CitationChipP
   const node = useQuery({
     queryKey: ['map-node', citation.node_id],
     queryFn: () => client.request<MapNode>(`/map/nodes/${citation.node_id}`),
-    staleTime: 60_000,
+    staleTime: 5 * 60_000,
+    gcTime: 15 * 60_000,
   });
   const anchor = citation.anchors[0];
 
@@ -78,20 +80,45 @@ export function CitationText({
   citations: Citation[];
   onCitationClick?: (nodeId: string, anchor?: SourceAnchor) => void;
 }) {
+  const segments = parseCitationSegments(content, citations);
+  const citationByIndex = new Map<number, Citation>();
+  const markdown = segments
+    .map((segment) => {
+      if (segment.type === 'text') return segment.value;
+      citationByIndex.set(segment.index, segment.citation);
+      return `[引用 ${segment.index}](#qa-citation-${segment.index})`;
+    })
+    .join('');
+
   return (
     <div className="qa-message-content">
-      {parseCitationSegments(content, citations).map((segment) =>
-        segment.type === 'text' ? (
-          <Fragment key={segment.key}>{segment.value}</Fragment>
-        ) : (
-          <CitationChip
-            key={segment.key}
-            citation={segment.citation}
-            index={segment.index}
-            onCitationClick={onCitationClick}
-          />
-        ),
-      )}
+      <ReactMarkdown
+        remarkPlugins={[remarkGfm]}
+        skipHtml
+        components={{
+          a: ({ href, children }) => {
+            const match = /^#qa-citation-(\d+)$/.exec(href ?? '');
+            if (match) {
+              const index = Number(match[1]);
+              const citation = citationByIndex.get(index);
+              return citation ? (
+                <CitationChip
+                  citation={citation}
+                  index={index}
+                  onCitationClick={onCitationClick}
+                />
+              ) : null;
+            }
+            return (
+              <a href={href} target="_blank" rel="noreferrer noopener">
+                {children}
+              </a>
+            );
+          },
+        }}
+      >
+        {markdown}
+      </ReactMarkdown>
     </div>
   );
 }

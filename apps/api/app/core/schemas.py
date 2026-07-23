@@ -111,6 +111,9 @@ class QaMessage(BaseModel):
     content_md: str
     citations: list[Citation] = Field(default_factory=list)
     adopted_node_id: str | None = None
+    request_id: str | None = None
+    generation_status: str = "completed"
+    snapshot_of_message_id: str | None = None
 
 
 # ---- 协同事件 ----

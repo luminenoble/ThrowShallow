@@ -5,6 +5,7 @@ from __future__ import annotations
 import logging
 import re
 from collections.abc import Sequence
+from time import perf_counter
 from typing import Any, Protocol
 
 from app.core.ai_gateway import AiGateway, UsageContext, get_ai_gateway
@@ -195,51 +196,89 @@ class QaOrchestrator:
     async def answer(
         self, kb_id: str, question: str, *, user_id: str | None = None
     ) -> QaAnswer:
+        started = perf_counter()
+        metrics: dict[str, float | int] = {
+            "retrieve_ms": 0.0,
+            "graph_ms": 0.0,
+            "compress_ms": 0.0,
+            "generate_ms": 0.0,
+            "retrieved_chunk_count": 0,
+            "citation_count": 0,
+            "invalid_citation_count": 0,
+        }
+        stage = perf_counter()
         chunks = await self.retriever.search(kb_id, question, self.top_k)
+        metrics["retrieve_ms"] = _elapsed_ms(stage)
+        metrics["retrieved_chunk_count"] = len(chunks)
         if not chunks:
-            return QaAnswer(content_md=UNCOVERED_ANSWER)
+            return _uncovered(started, metrics)
 
+        stage = perf_counter()
         seed_ids = await self.evidence_resolver.seed_node_ids(kb_id, chunks)
         if not seed_ids:
-            return QaAnswer(content_md=UNCOVERED_ANSWER)
+            metrics["graph_ms"] = _elapsed_ms(stage)
+            return _uncovered(started, metrics)
 
         subgraph = await self.graph_reader.neighborhood(seed_ids, hops=1)
         evidence = await self.evidence_resolver.resolve(kb_id, subgraph.nodes, chunks)
+        metrics["graph_ms"] = _elapsed_ms(stage)
         if not evidence:
-            return QaAnswer(content_md=UNCOVERED_ANSWER)
+            return _uncovered(started, metrics)
 
         annotated = _annotated_chunks(evidence)
+        stage = perf_counter()
         compressed = await self.compressor.compress(question, annotated, self.token_budget)
+        metrics["compress_ms"] = _elapsed_ms(stage)
         if not compressed.text.strip():
-            return QaAnswer(content_md=UNCOVERED_ANSWER)
+            return _uncovered(started, metrics)
 
+        stage = perf_counter()
         generated = await self.generator.generate(
             question,
             compressed.text,
             usage=UsageContext(user_id=user_id, kb_id=kb_id, module="qa"),
         )
-        return validate_citations(generated, evidence)
+        metrics["generate_ms"] = _elapsed_ms(stage)
+        answer = validate_citations(generated, evidence, kb_id=kb_id, metrics=metrics)
+        answer.metrics["total_ms"] = _elapsed_ms(started)
+        return answer
 
 
-def validate_citations(content: str, evidence: Sequence[QaEvidence]) -> QaAnswer:
+def validate_citations(
+    content: str,
+    evidence: Sequence[QaEvidence],
+    *,
+    kb_id: str | None = None,
+    metrics: dict[str, float | int] | None = None,
+) -> QaAnswer:
     """剔除候选集外引用；有内容却没有合法引用时降级为“资料中未覆盖”。"""
 
     allowed: dict[str, list[SourceAnchor]] = {}
     evidence_chunks: dict[str, list[str]] = {}
     for item in evidence:
+        if kb_id is not None and item.node.kb_id != kb_id:
+            continue
+        valid_chunks = [
+            chunk
+            for chunk in item.chunks
+            if chunk.kb_id == item.node.kb_id and (kb_id is None or chunk.kb_id == kb_id)
+        ]
         anchors = _dedupe_anchors(
-            anchor for chunk in item.chunks for anchor in chunk.anchors
+            anchor for chunk in valid_chunks for anchor in chunk.anchors
         )
         if anchors:
             allowed[item.node.id] = anchors
-            evidence_chunks[item.node.id] = [chunk.id for chunk in item.chunks]
+            evidence_chunks[item.node.id] = [chunk.id for chunk in valid_chunks]
 
     citation_ids: list[str] = []
+    invalid_citation_count = 0
 
     def replace(match: re.Match[str]) -> str:
+        nonlocal invalid_citation_count
         node_id = match.group(1)
         if node_id not in allowed:
             logger.warning("剔除无效 QA 引用 node_id=%s", node_id)
+            invalid_citation_count += 1
             return ""
         if node_id not in citation_ids:
             citation_ids.append(node_id)
@@ -247,11 +286,14 @@ def validate_citations(content: str, evidence: Sequence[QaEvidence]) -> QaAnswer
 
     sanitized = _CITATION_RE.sub(replace, content).strip()
     sanitized = re.sub(r"[ \t]+([，。；：,.!?])", r"\1", sanitized)
+    result_metrics = dict(metrics or {})
+    result_metrics["citation_count"] = len(citation_ids)
+    result_metrics["invalid_citation_count"] = invalid_citation_count
     if UNCOVERED_ANSWER.rstrip("。") in sanitized:
-        return QaAnswer(content_md=UNCOVERED_ANSWER)
+        return QaAnswer(content_md=UNCOVERED_ANSWER, metrics=result_metrics)
     if not sanitized or not citation_ids:
         logger.warning("QA 回答没有合法引用，降级为未覆盖")
-        return QaAnswer(content_md=UNCOVERED_ANSWER)
+        return QaAnswer(content_md=UNCOVERED_ANSWER, metrics=result_metrics)
     used_chunk_ids = list(
         dict.fromkeys(
             chunk_id for node_id in citation_ids for chunk_id in evidence_chunks[node_id]
@@ -261,7 +303,18 @@ def validate_citations(content: str, evidence: Sequence[QaEvidence]) -> QaAnswer
         content_md=sanitized,
         citations=[Citation(node_id=node_id, anchors=allowed[node_id]) for node_id in citation_ids],
         evidence_chunk_ids=used_chunk_ids,
+        metrics=result_metrics,
     )
+
+
+def _uncovered(started: float, metrics: dict[str, float | int]) -> QaAnswer:
+    result = dict(metrics)
+    result["total_ms"] = _elapsed_ms(started)
+    return QaAnswer(content_md=UNCOVERED_ANSWER, metrics=result)
+
+
+def _elapsed_ms(started: float) -> float:
+    return round((perf_counter() - started) * 1000, 2)
 
 
 def _annotated_chunks(evidence: Sequence[QaEvidence]) -> list[Chunk]:

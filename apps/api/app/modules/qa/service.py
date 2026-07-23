@@ -4,11 +4,17 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
-from sqlalchemy import delete, func, select, update
+from sqlalchemy import func, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from app.core.db import async_session_maker
-from app.core.errors import ForbiddenError, NotFoundError, PipelineError, ValidationFailed
+from app.core.errors import (
+    ConflictError,
+    ForbiddenError,
+    NotFoundError,
+    PipelineError,
+    ValidationFailed,
+)
 from app.core.protocols import (
     MapWriter,
     QaNodeCreateCommand,
@@ -17,14 +23,18 @@ from app.core.protocols import (
 )
 from app.core.schemas import Citation
 from app.core.schemas import QaMessage as QaMessageSchema
-from app.models import QaMessage, QaThread
-from app.modules.qa.schemas import AdoptIn
+from app.models import QaMessage, QaThread, User
+from app.modules.qa.schemas import AdoptIn, QaAnswer
 
 
 @dataclass(frozen=True)
 class QaExchange:
     thread_id: str
+    question_message_id: str
     assistant_message_id: str
+    request_id: str
+    recovered: bool = False
+    completed: bool = False
 
 
 @dataclass(frozen=True)
@@ -32,6 +42,7 @@ class QaAdoption:
     adopted_node_id: str
     message: dict
     kb_id: str
+    thread_id: str
     created: bool
 
 
@@ -55,19 +66,26 @@ class QaService:
     async def threads_for(self, kb_id: str) -> list[dict]:
         async with self._sf() as session:
             stmt = (
-                select(QaThread)
+                select(QaThread, User.display_name)
+                .join(User, User.id == QaThread.created_by)
                 .where(QaThread.kb_id == kb_id)
                 .order_by(QaThread.created_at.desc(), QaThread.id)
             )
-            rows = (await session.execute(stmt)).scalars().all()
-            return [_thread_dict(row) for row in rows]
+            rows = (await session.execute(stmt)).all()
+            return [_thread_dict(thread, creator_name) for thread, creator_name in rows]
 
     async def messages_for(self, thread_id: str) -> list[dict]:
         async with self._sf() as session:
             stmt = (
                 select(QaMessage)
-                .where(QaMessage.thread_id == thread_id)
-                .order_by(QaMessage.sequence_no)
+                .where(
+                    QaMessage.thread_id == thread_id,
+                    or_(
+                        QaMessage.role == "user",
+                        QaMessage.generation_status == "completed",
+                    ),
+                )
+                .order_by(QaMessage.sequence_no, QaMessage.id)
             )
             rows = (await session.execute(stmt)).scalars().all()
             return [_message_schema(row).model_dump(mode="json") for row in rows]
@@ -80,10 +98,111 @@ class QaService:
             await session.refresh(thread)
             return _thread_dict(thread)
 
+    async def fork_thread(self, thread_id: str, created_by: str) -> dict:
+        """复制已完成消息快照到当前用户的新线程，源线程保持不变。"""
+
+        async with self._sf() as session:
+            source = await session.get(QaThread, thread_id)
+            if source is None:
+                raise NotFoundError("问答线程不存在", code="QA_THREAD_NOT_FOUND")
+            forked = QaThread(
+                kb_id=source.kb_id,
+                title=source.title,
+                created_by=created_by,
+                forked_from_thread_id=source.id,
+            )
+            session.add(forked)
+            await session.flush()
+            rows = (
+                await session.execute(
+                    select(QaMessage)
+                    .where(
+                        QaMessage.thread_id == source.id,
+                        or_(
+                            QaMessage.role == "user",
+                            QaMessage.generation_status == "completed",
+                        ),
+                    )
+                    .order_by(QaMessage.sequence_no, QaMessage.id)
+                )
+            ).scalars()
+            for sequence_no, message in enumerate(rows, start=1):
+                session.add(
+                    QaMessage(
+                        kb_id=source.kb_id,
+                        thread_id=forked.id,
+                        sequence_no=sequence_no,
+                        role=message.role,
+                        content_md=message.content_md,
+                        citations=list(message.citations or []),
+                        evidence_chunk_ids=list(message.evidence_chunk_ids or []),
+                        adopted_node_id=message.adopted_node_id,
+                        generation_status="completed",
+                        snapshot_of_message_id=message.id,
+                        asked_event_emitted=True,
+                    )
+                )
+            creator_name = await session.scalar(
+                select(User.display_name).where(User.id == created_by)
+            )
+            await session.commit()
+            await session.refresh(forked)
+            return _thread_dict(forked, creator_name)
+
     async def start_exchange(
-        self, kb_id: str, question: str, user_id: str, thread_id: str | None
+        self,
+        kb_id: str,
+        question: str,
+        user_id: str,
+        thread_id: str | None,
+        request_id: str,
     ) -> QaExchange:
         async with self._sf() as session:
+            existing_question = (
+                await session.execute(
+                    select(QaMessage).where(
+                        QaMessage.kb_id == kb_id,
+                        QaMessage.request_id == request_id,
+                        QaMessage.role == "user",
+                    )
+                )
+            ).scalar_one_or_none()
+            if existing_question is not None:
+                thread = await session.get(QaThread, existing_question.thread_id)
+                assistant = (
+                    await session.execute(
+                        select(QaMessage).where(
+                            QaMessage.kb_id == kb_id,
+                            QaMessage.request_id == request_id,
+                            QaMessage.role == "assistant",
+                        )
+                    )
+                ).scalar_one_or_none()
+                if thread is None or assistant is None:
+                    raise PipelineError("幂等问答记录不完整", code="QA_EXCHANGE_CORRUPTED")
+                if thread.created_by != user_id:
+                    raise ConflictError(
+                        "request_id 已被其他用户使用", code="QA_REQUEST_ID_CONFLICT"
+                    )
+                if existing_question.content_md != question or (
+                    thread_id is not None and thread_id != thread.id
+                ):
+                    raise ConflictError(
+                        "request_id 与原提问不一致", code="QA_REQUEST_ID_CONFLICT"
+                    )
+                completed = assistant.generation_status == "completed"
+                if not completed:
+                    assistant.generation_status = "pending"
+                    await session.commit()
+                return QaExchange(
+                    thread_id=thread.id,
+                    question_message_id=existing_question.id,
+                    assistant_message_id=assistant.id,
+                    request_id=request_id,
+                    recovered=True,
+                    completed=completed,
+                )
+
             thread: QaThread | None = None
             if thread_id:
                 stmt = select(QaThread).where(QaThread.id == thread_id, QaThread.kb_id == kb_id)
@@ -109,25 +228,32 @@ class QaService:
                 )
                 or 0
             )
-            session.add(
-                QaMessage(
-                    kb_id=kb_id,
-                    thread_id=thread.id,
-                    sequence_no=next_sequence + 1,
-                    role="user",
-                    content_md=question,
-                )
+            user_message = QaMessage(
+                kb_id=kb_id,
+                thread_id=thread.id,
+                sequence_no=next_sequence + 1,
+                role="user",
+                content_md=question,
+                request_id=request_id,
             )
+            session.add(user_message)
             assistant = QaMessage(
                 kb_id=kb_id,
                 thread_id=thread.id,
                 sequence_no=next_sequence + 2,
                 role="assistant",
                 content_md="",
+                request_id=request_id,
+                generation_status="pending",
             )
             session.add(assistant)
             await session.commit()
-            return QaExchange(thread_id=thread.id, assistant_message_id=assistant.id)
+            return QaExchange(
+                thread_id=thread.id,
+                question_message_id=user_message.id,
+                assistant_message_id=assistant.id,
+                request_id=request_id,
+            )
 
     async def finish_assistant(
         self,
@@ -143,12 +269,47 @@ class QaService:
             message.content_md = content_md
             message.citations = [citation.model_dump(mode="json") for citation in citations]
             message.evidence_chunk_ids = list(dict.fromkeys(evidence_chunk_ids))
+            message.generation_status = "completed"
             await session.commit()
 
-    async def discard_assistant(self, message_id: str) -> None:
+    async def fail_assistant(self, message_id: str) -> None:
         async with self._sf() as session:
-            await session.execute(delete(QaMessage).where(QaMessage.id == message_id))
+            await session.execute(
+                update(QaMessage)
+                .where(
+                    QaMessage.id == message_id,
+                    QaMessage.generation_status != "completed",
+                )
+                .values(generation_status="failed", content_md="")
+            )
             await session.commit()
+
+    async def answer_for(self, message_id: str) -> QaAnswer:
+        async with self._sf() as session:
+            message = await session.get(QaMessage, message_id)
+            if message is None or message.generation_status != "completed":
+                raise NotFoundError("已完成回答不存在", code="QA_ANSWER_NOT_FOUND")
+            return QaAnswer(
+                content_md=message.content_md,
+                citations=[Citation.model_validate(item) for item in message.citations or []],
+                evidence_chunk_ids=list(message.evidence_chunk_ids or []),
+            )
+
+    async def claim_asked_event(self, message_id: str) -> bool:
+        """原子领取一次 qa.asked 事件发送权，避免恢复回放重复广播。"""
+
+        async with self._sf() as session:
+            result = await session.execute(
+                update(QaMessage)
+                .where(
+                    QaMessage.id == message_id,
+                    QaMessage.generation_status == "completed",
+                    QaMessage.asked_event_emitted.is_(False),
+                )
+                .values(asked_event_emitted=True)
+            )
+            await session.commit()
+            return result.rowcount == 1
 
     async def adopt(self, message_id: str, body: AdoptIn, actor_id: str) -> QaAdoption:
         """同步编排 EXT 问题摄取、MAP 幂等入图与 QA 回写。"""
@@ -161,11 +322,14 @@ class QaService:
                 raise NotFoundError("消息不存在", code="MESSAGE_NOT_FOUND")
             if message.role != "assistant":
                 raise NotFoundError("只能采纳助手回答", code="MESSAGE_NOT_ADOPTABLE")
+            if message.generation_status != "completed":
+                raise ConflictError("回答尚未完成，不能沉淀", code="QA_ANSWER_NOT_READY")
             if message.adopted_node_id:
                 return QaAdoption(
                     message.adopted_node_id,
                     _message_schema(message).model_dump(mode="json"),
                     message.kb_id,
+                    message.thread_id,
                     False,
                 )
 
@@ -247,6 +411,7 @@ class QaService:
                 message.adopted_node_id,
                 _message_schema(message).model_dump(mode="json"),
                 message.kb_id,
+                message.thread_id,
                 created,
             )
 
@@ -259,12 +424,14 @@ async def resolve_message_kb(session: AsyncSession, message_id: str) -> str | No
     return await session.scalar(select(QaMessage.kb_id).where(QaMessage.id == message_id))
 
 
-def _thread_dict(thread: QaThread) -> dict:
+def _thread_dict(thread: QaThread, creator_name: str | None = None) -> dict:
     return {
         "id": thread.id,
         "kb_id": thread.kb_id,
         "title": thread.title,
         "created_by": thread.created_by,
+        "created_by_display_name": creator_name,
+        "forked_from_thread_id": thread.forked_from_thread_id,
     }
 
 
@@ -276,6 +443,9 @@ def _message_schema(message: QaMessage) -> QaMessageSchema:
         content_md=message.content_md,
         citations=message.citations or [],
         adopted_node_id=message.adopted_node_id,
+        request_id=message.request_id,
+        generation_status=message.generation_status,
+        snapshot_of_message_id=message.snapshot_of_message_id,
     )
 
 

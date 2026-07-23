@@ -70,8 +70,25 @@
   cursor: pointer;
 }
 
-.qa-thread-item span:last-child {
+.qa-thread-copy,
+.qa-thread-copy > span {
   overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.qa-thread-copy {
+  display: flex;
+  min-width: 0;
+  flex: 1;
+  flex-direction: column;
+}
+
+.qa-thread-copy small {
+  overflow: hidden;
+  color: var(--ra-muted);
+  font-size: 10px;
+  font-weight: 400;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
@@ -150,7 +167,42 @@
   color: var(--ra-ink);
   line-height: 1.75;
   overflow-wrap: anywhere;
+}
+
+.qa-message-content > :first-child,
+.qa-message-content > :first-child > :first-child {
+  margin-top: 0;
+}
+
+.qa-message-content > :last-child,
+.qa-message-content > :last-child > :last-child {
+  margin-bottom: 0;
+}
+
+.qa-message-content pre,
+.qa-message-content table {
+  max-width: 100%;
+  overflow-x: auto;
+}
+
+.qa-message-content code {
   white-space: pre-wrap;
+}
+
+.qa-uncovered {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 4px;
+  padding: 10px;
+  background: #fff8e8;
+  border: 1px solid #f3d79a;
+  border-radius: 8px;
+}
+
+.qa-uncovered .ant-btn {
+  height: auto;
+  padding: 0;
 }
 
 .qa-message-streaming {

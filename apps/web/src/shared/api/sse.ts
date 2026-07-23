@@ -95,10 +95,12 @@ export async function postSse(
     const reader = response.body.getReader();
     const decoder = new TextDecoder();
     let buffer = '';
+    let protocolDone = false;
 
     const dispatch = (events: ParsedSseEvent[]) => {
       for (const item of events) {
         cb.onEvent(item.event, item.data);
+        if (item.event === 'done') protocolDone = true;
         if (item.event === 'error') throw new SseStreamError(item.data);
       }
     };
@@ -114,6 +116,12 @@ export async function postSse(
 
     buffer += decoder.decode();
     if (buffer.trim()) dispatch(parseSseBuffer(`${buffer}\n\n`).events);
+    if (!protocolDone) {
+      throw new SseStreamError({
+        code: 'QA_STREAM_INTERRUPTED',
+        message: '回答连接已中断，已保留接收内容，可使用原请求重试',
+      });
+    }
     cb.onDone?.();
   } catch (error) {
     cb.onError?.(error);
