@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
 import logging
 from collections.abc import AsyncIterator
+from time import perf_counter
 
 from fastapi import APIRouter, Depends
 from fastapi.responses import StreamingResponse
@@ -60,6 +62,15 @@ async def create_thread(
     return await service.create_thread(kb_id, title, ctx.user.id)
 
 
+@router.post("/qa/threads/{thread_id}/fork", status_code=201)
+async def fork_thread(
+    thread_id: str,
+    ctx: RoleContext = Depends(require_role("viewer")),
+    service: QaService = Depends(get_qa_service),
+) -> dict:
+    return await service.fork_thread(thread_id, ctx.user.id)
+
+
 @router.get("/threads/{thread_id}/messages")
 async def list_messages(
     thread_id: str,
@@ -83,7 +94,10 @@ async def ask(
         raise ValidationFailed("问题不能为空")
     if len(question) > 4000:
         raise ValidationFailed("问题不能超过 4000 个字符")
-    exchange = await service.start_exchange(kb_id, question, ctx.user.id, body.thread_id)
+    exchange = await service.start_exchange(
+        kb_id, question, ctx.user.id, body.thread_id, body.request_id
+    )
+    request_started = perf_counter()
 
     async def event_stream() -> AsyncIterator[str]:
         yield _sse(
@@ -91,32 +105,68 @@ async def ask(
             {
                 "thread_id": exchange.thread_id,
                 "message_id": exchange.assistant_message_id,
+                "question_message_id": exchange.question_message_id,
+                "answer_message_id": exchange.assistant_message_id,
+                "request_id": exchange.request_id,
+                "recovered": exchange.recovered,
             },
         )
         try:
-            answer = await orchestrator.answer(kb_id, question, user_id=ctx.user.id)
-            await service.finish_assistant(
-                exchange.assistant_message_id, answer.content_md, answer.citations
-            )
+            if exchange.completed:
+                answer = await service.answer_for(exchange.assistant_message_id)
+            else:
+                answer = await orchestrator.answer(kb_id, question, user_id=ctx.user.id)
+                await service.finish_assistant(
+                    exchange.assistant_message_id,
+                    answer.content_md,
+                    answer.citations,
+                    answer.evidence_chunk_ids,
+                )
+            if exchange.recovered:
+                yield _sse("reset", {"reason": "persisted_replay"})
+            first_delta_ms = round((perf_counter() - request_started) * 1000, 2)
             for delta in _delta_chunks(answer.content_md):
                 yield _sse("delta", {"text": delta})
             yield _sse(
                 "citations",
                 {"citations": [item.model_dump(mode="json") for item in answer.citations]},
             )
-            await get_event_bus().emit(
-                kb_id,
-                "qa.asked",
-                {
-                    "thread_id": exchange.thread_id,
-                    "message_id": exchange.assistant_message_id,
-                },
-                actor_id=ctx.user.id,
+            if await service.claim_asked_event(exchange.assistant_message_id):
+                await get_event_bus().emit(
+                    kb_id,
+                    "qa.asked",
+                    {
+                        "thread_id": exchange.thread_id,
+                        "question_message_id": exchange.question_message_id,
+                        "answer_message_id": exchange.assistant_message_id,
+                        "actor_id": ctx.user.id,
+                    },
+                    actor_id=ctx.user.id,
+                )
+            metrics = {**answer.metrics, "first_delta_ms": first_delta_ms}
+            logger.info(
+                "qa.request completed request_id=%s thread_id=%s metrics=%s recovered=%s",
+                exchange.request_id,
+                exchange.thread_id,
+                metrics,
+                exchange.recovered,
             )
-            yield _sse("done", {"message_id": exchange.assistant_message_id})
+            yield _sse(
+                "done",
+                {
+                    "message_id": exchange.assistant_message_id,
+                    "request_id": exchange.request_id,
+                    "recovered": exchange.recovered,
+                    "metrics": metrics,
+                },
+            )
+        except asyncio.CancelledError:
+            logger.info("QA 请求已取消 request_id=%s", exchange.request_id)
+            await service.fail_assistant(exchange.assistant_message_id)
+            raise
         except Exception:
             logger.exception("QA 回答生成失败 message_id=%s", exchange.assistant_message_id)
-            await service.discard_assistant(exchange.assistant_message_id)
+            await service.fail_assistant(exchange.assistant_message_id)
             yield _sse(
                 "error",
                 {
@@ -136,8 +186,24 @@ async def ask(
 @router.post("/qa/messages/{message_id}/adopt")
 async def adopt(
     message_id: str,
-    _body: AdoptIn,
-    _ctx: RoleContext = Depends(require_role("editor")),
+    body: AdoptIn,
+    ctx: RoleContext = Depends(require_role("editor")),
     service: QaService = Depends(get_qa_service),
 ) -> dict:
-    return await service.adopt(message_id)
+    result = await service.adopt(message_id, body, ctx.user.id)
+    if result.created:
+        await get_event_bus().emit(
+            result.kb_id,
+            "qa.adopted",
+            {
+                "thread_id": result.thread_id,
+                "message_id": message_id,
+                "adopted_node_id": result.adopted_node_id,
+                "actor_id": ctx.user.id,
+            },
+            actor_id=ctx.user.id,
+        )
+    return {
+        "adopted_node_id": result.adopted_node_id,
+        "message": result.message,
+    }

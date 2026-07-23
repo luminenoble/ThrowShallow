@@ -9,11 +9,13 @@ from __future__ import annotations
 
 import hashlib
 import json
+import logging
 
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.ai_gateway import AiGateway, UsageContext, get_ai_gateway
+from app.core.config import get_settings
 from app.core.db import new_uuid
 from app.core.errors import ConflictError, PipelineError
 from app.models import Chunk, ChunkTreeNode
@@ -27,6 +29,7 @@ REWRITE_PROMPT = (
     "把用户的问题规整为一张可检索的问题卡片：用简洁 Markdown 复述问题及其关注点，"
     "不要给出答案。\n问题："
 )
+logger = logging.getLogger(__name__)
 
 
 def payload_hash(text: str, kind: str, cited: list[str]) -> str:
@@ -84,11 +87,31 @@ async def _rewrite(gateway: AiGateway, text: str, usage: UsageContext) -> str:
 
 
 async def _embed(gateway: AiGateway, text: str, usage: UsageContext) -> list[float]:
-    response = await gateway.embed([text], usage=usage)
-    vectors = _vectors_of(response)
-    if not vectors or not vectors[0]:
-        raise PipelineError("问题向量化失败", code="PIPELINE_INGEST_FAILED")
-    return vectors[0]
+    try:
+        response = await gateway.embed([text], usage=usage)
+        vectors = _vectors_of(response)
+        if vectors and vectors[0]:
+            return vectors[0]
+    except Exception as exc:
+        if not get_settings().qa_use_fixture:
+            raise PipelineError(
+                "问题向量化失败，原问答已保留", code="PIPELINE_INGEST_FAILED"
+            ) from exc
+        logger.warning("fixture 模式 embedding 不可用，使用确定性本地向量")
+        return _fixture_embedding(text, get_settings().embed_dim)
+    raise PipelineError("问题向量化失败，原问答已保留", code="PIPELINE_INGEST_FAILED")
+
+
+def _fixture_embedding(text: str, dim: int) -> list[float]:
+    """仅用于默认 Demo 的确定性向量；生产模式不启用。"""
+
+    values: list[float] = []
+    counter = 0
+    while len(values) < dim:
+        digest = hashlib.sha256(f"{counter}:{text}".encode()).digest()
+        values.extend((byte / 127.5) - 1.0 for byte in digest)
+        counter += 1
+    return values[:dim]
 
 
 async def _locate_section(

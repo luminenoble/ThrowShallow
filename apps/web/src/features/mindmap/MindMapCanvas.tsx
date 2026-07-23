@@ -179,7 +179,7 @@ export function MindMapCanvas({
       ),
       ...contentNodes,
     ];
-  }, [chapterNodes.length, data?.nodes.length, kb?.name, kbId, visibleMapNodes]);
+  }, [chapterNodes.length, kb?.name, kbId, visibleMapNodes]);
   const flowEdges = useMemo(
     () => [...createOverviewFlowEdges(chapterNodes), ...toFlowEdges(visibleMapEdges)],
     [chapterNodes, visibleMapEdges],

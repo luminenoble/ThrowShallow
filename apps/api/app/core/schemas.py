@@ -8,7 +8,7 @@ from __future__ import annotations
 
 from typing import Any, Generic, Literal, TypeVar
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, model_validator
 
 # ---- 溯源锚点（全系统一等公民）----
 
@@ -40,6 +40,12 @@ class Chunk(BaseModel):
     image_refs: list[str] = Field(default_factory=list)
     kind: ChunkKind
     token_len: int
+
+    @model_validator(mode="after")
+    def validate_document_source(self) -> Chunk:
+        if self.kind != "qa" and self.doc_id is None:
+            raise ValueError("非 QA Chunk 必须关联来源文档")
+        return self
 
 
 ImageCategory = Literal["structural", "data", "decorative", "text_only", "unknown"]
@@ -105,6 +111,9 @@ class QaMessage(BaseModel):
     content_md: str
     citations: list[Citation] = Field(default_factory=list)
     adopted_node_id: str | None = None
+    request_id: str | None = None
+    generation_status: str = "completed"
+    snapshot_of_message_id: str | None = None
 
 
 # ---- 协同事件 ----

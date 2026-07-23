@@ -135,7 +135,7 @@ async def seed_database(session: AsyncSession) -> None:
             # thumb_url 是 API 出参形态；DB 存 thumb_key（fixtures 无实际文件，端点兜底占位图）
             session.add(ImageAsset(**{k: v for k, v in image.items() if k != "thumb_url"}))
 
-    # MAP：完整导图落库；先写节点并 flush，再写带节点外键的边。
+    # MAP/QA：完整导图落库，保证 adopt 的父节点与 derived_from 外键均存在。
     for node in map_fixture["nodes"]:
         if await session.get(MapNode, node["id"]) is None:
             session.add(MapNode(**node))
@@ -149,8 +149,12 @@ async def seed_database(session: AsyncSession) -> None:
             session.add(QaThread(**thread))
 
     await session.flush()
+    next_sequence: dict[str, int] = {}
     for message in qa_fixture["messages"]:
         if await session.get(QaMessage, message["id"]) is None:
-            session.add(QaMessage(**message))
+            thread_id = message["thread_id"]
+            sequence_no = next_sequence.get(thread_id, 0) + 1
+            next_sequence[thread_id] = sequence_no
+            session.add(QaMessage(**message, sequence_no=sequence_no))
 
     await session.commit()

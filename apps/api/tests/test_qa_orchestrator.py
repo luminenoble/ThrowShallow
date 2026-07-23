@@ -39,6 +39,7 @@ async def test_valid_citation_is_preserved():
         "0de00000-0000-4000-8000-000000000010"
     ]
     assert result.citations[0].anchors
+    assert result.evidence_chunk_ids
 
 
 async def test_invalid_citation_falls_back_to_uncovered():
@@ -47,6 +48,7 @@ async def test_invalid_citation_falls_back_to_uncovered():
 
     assert result.content_md == UNCOVERED_ANSWER
     assert result.citations == []
+    assert result.evidence_chunk_ids == []
 
 
 async def test_no_retrieval_hit_does_not_call_generator():
@@ -54,4 +56,3 @@ async def test_no_retrieval_hit_does_not_call_generator():
 
     assert result.content_md == UNCOVERED_ANSWER
     assert result.citations == []
-

@@ -6,10 +6,12 @@ from collections.abc import Iterable
 from typing import Any
 
 from sqlalchemy import delete, select, update
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from app.core.db import async_session_maker
 from app.core.errors import ConflictError, NotFoundError, ValidationFailed
+from app.core.protocols import QaNodeCreateCommand, QaNodeCreateResult
 from app.core.schemas import MapEdge as MapEdgeSchema
 from app.core.schemas import MapNode as MapNodeSchema
 from app.models import Chunk
@@ -337,6 +339,70 @@ class MindMapService:
         nodes, _ = await self.graph_for(kb_id)
         return len(nodes)
 
+    async def create_qa_node(self, command: QaNodeCreateCommand) -> QaNodeCreateResult:
+        """Idempotently persist a QA node and its derived_from relationship."""
+
+        async with self._sf() as session:
+            existing = await _node_by_idempotency(
+                session, command.kb_id, command.idempotency_key
+            )
+            if existing is not None:
+                return QaNodeCreateResult(
+                    node=_node_schema(existing),
+                    created=False,
+                    parent_node_id=await _derived_parent_id(session, existing.id),
+                )
+
+            parent = await _resolve_qa_parent(
+                session, command.kb_id, command.parent_node_id
+            )
+            row = MapNodeRow(
+                kb_id=command.kb_id,
+                version=1,
+                title=command.title,
+                summary_md=command.summary_md,
+                node_type="qa",
+                chunk_refs=[command.qa_chunk_id],
+                image_refs=[],
+                meta={
+                    "created_by": command.created_by,
+                    "qa_thread_id": command.thread_id,
+                    "qa_message_id": command.answer_message_id,
+                },
+                idempotency_key=command.idempotency_key,
+            )
+            session.add(row)
+            try:
+                await session.flush()
+                session.add(
+                    MapEdgeRow(
+                        kb_id=command.kb_id,
+                        src=row.id,
+                        dst=parent.id,
+                        relation="derived_from",
+                    )
+                )
+                await session.commit()
+            except IntegrityError:
+                await session.rollback()
+                existing = await _node_by_idempotency(
+                    session, command.kb_id, command.idempotency_key
+                )
+                if existing is None:
+                    raise
+                return QaNodeCreateResult(
+                    node=_node_schema(existing),
+                    created=False,
+                    parent_node_id=await _derived_parent_id(session, existing.id),
+                )
+
+            await session.refresh(row)
+            return QaNodeCreateResult(
+                node=_node_schema(row),
+                created=True,
+                parent_node_id=parent.id,
+            )
+
 
 def _descendant_ids(root_id: str, edges: list[MapEdgeRow]) -> set[str]:
     children: dict[str, list[str]] = {}
@@ -354,6 +420,50 @@ def _descendant_ids(root_id: str, edges: list[MapEdgeRow]) -> set[str]:
     return result
 
 
+async def _node_by_idempotency(
+    session: AsyncSession, kb_id: str, idempotency_key: str
+) -> MapNodeRow | None:
+    return (
+        await session.execute(
+            select(MapNodeRow).where(
+                MapNodeRow.kb_id == kb_id,
+                MapNodeRow.idempotency_key == idempotency_key,
+            )
+        )
+    ).scalar_one_or_none()
+
+
+async def _resolve_qa_parent(
+    session: AsyncSession, kb_id: str, parent_node_id: str | None
+) -> MapNodeRow:
+    if parent_node_id:
+        parent = await session.get(MapNodeRow, parent_node_id)
+        if parent is None or parent.kb_id != kb_id:
+            raise NotFoundError("挂载节点不存在", code="NODE_NOT_FOUND")
+        return parent
+
+    parent = (
+        await session.execute(
+            select(MapNodeRow)
+            .where(MapNodeRow.kb_id == kb_id, MapNodeRow.node_type == "chapter")
+            .order_by(MapNodeRow.created_at, MapNodeRow.id)
+            .limit(1)
+        )
+    ).scalar_one_or_none()
+    if parent is None:
+        raise NotFoundError("图谱中没有可挂载节点", code="NODE_PARENT_NOT_FOUND")
+    return parent
+
+
+async def _derived_parent_id(session: AsyncSession, node_id: str) -> str | None:
+    return await session.scalar(
+        select(MapEdgeRow.dst).where(
+            MapEdgeRow.src == node_id,
+            MapEdgeRow.relation == "derived_from",
+        )
+    )
+
+
 async def resolve_node_kb(session: AsyncSession, node_id: str) -> str | None:
     return await session.scalar(select(MapNodeRow.kb_id).where(MapNodeRow.id == node_id))
 
@@ -366,4 +476,10 @@ _service = MindMapService()
 
 
 def get_mindmap_service() -> MindMapService:
+    return _service
+
+
+def get_map_writer() -> MindMapService:
+    """Return the MAP service through the QA-facing MapWriter Protocol."""
+
     return _service
