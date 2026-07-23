@@ -46,7 +46,7 @@ export interface SourceAnchor {
 export interface Chunk {
   id: string;
   kb_id: string;
-  doc_id: string;
+  doc_id: string | null;
   readable_md: string;
   summary: string;
   anchors: SourceAnchor[];
@@ -84,6 +84,8 @@ export interface QaThread {
   kb_id: string;
   title: string;
   created_by: string;
+  created_by_display_name?: string | null;
+  forked_from_thread_id?: string | null;
 }
 
 export interface Citation {
@@ -98,6 +100,9 @@ export interface QaMessage {
   content_md: string;
   citations: Citation[];
   adopted_node_id?: string | null;
+  request_id?: string | null;
+  generation_status?: string;
+  snapshot_of_message_id?: string | null;
 }
 
 export interface DocumentMeta {

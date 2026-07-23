@@ -9,11 +9,16 @@ interface EventsResponse {
   cursor: number;
 }
 
+interface KbEventsOptions {
+  skipInitialDelivery?: boolean;
+}
+
 /** 协同事件订阅：3s 轮询占位（正式实现切 WebSocket，业务代码不变）。 */
 export function useKbEvents(
   kbId: string | undefined,
   handler: (events: SyncEventItem[]) => void,
   intervalMs = 3000,
+  options: KbEventsOptions = {},
 ): void {
   const client = useApiClient();
   const cursorRef = useRef(0);
@@ -22,6 +27,8 @@ export function useKbEvents(
 
   useEffect(() => {
     if (!kbId) return;
+    cursorRef.current = 0;
+    let firstPoll = true;
     let active = true;
 
     const poll = async () => {
@@ -32,8 +39,11 @@ export function useKbEvents(
         if (!active) return;
         if (data.events.length > 0) {
           cursorRef.current = data.cursor;
-          handlerRef.current(data.events);
+          if (!(firstPoll && options.skipInitialDelivery)) {
+            handlerRef.current(data.events);
+          }
         }
+        firstPoll = false;
       } catch {
         /* 轮询失败静默重试 */
       }
@@ -45,5 +55,5 @@ export function useKbEvents(
       active = false;
       clearInterval(timer);
     };
-  }, [kbId, intervalMs, client]);
+  }, [kbId, intervalMs, client, options.skipInitialDelivery]);
 }

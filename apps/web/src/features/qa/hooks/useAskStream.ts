@@ -11,12 +11,16 @@ export interface AskStreamState {
   citations: Citation[];
   threadId?: string;
   messageId?: string;
+  questionMessageId?: string;
+  requestId?: string;
+  recovered?: boolean;
   error?: string;
 }
 
 export interface AskRequest {
   question: string;
   threadId?: string;
+  requestId?: string;
 }
 
 interface UseAskStreamOptions {
@@ -46,7 +50,16 @@ export function reduceAskStreamEvent(
       ...state,
       threadId: textValue(data, 'thread_id') ?? state.threadId,
       messageId: textValue(data, 'message_id') ?? state.messageId,
+      questionMessageId: textValue(data, 'question_message_id') ?? state.questionMessageId,
+      requestId: textValue(data, 'request_id') ?? state.requestId,
+      recovered:
+        typeof (data as { recovered?: unknown } | undefined)?.recovered === 'boolean'
+          ? (data as { recovered: boolean }).recovered
+          : state.recovered,
     };
+  }
+  if (event === 'reset') {
+    return { ...state, content: '', citations: [] };
   }
   if (event === 'delta') {
     return { ...state, content: state.content + (textValue(data, 'text') ?? '') };
@@ -69,6 +82,7 @@ function errorMessage(error: unknown): string {
 
 export function useAskStream({ kbId, token, onComplete }: UseAskStreamOptions) {
   const [state, setState] = useState<AskStreamState>(INITIAL_STATE);
+  const stateRef = useRef<AskStreamState>(INITIAL_STATE);
   const controllerRef = useRef<AbortController>();
   const requestIdRef = useRef(0);
   const lastRequestRef = useRef<AskRequest>();
@@ -92,28 +106,43 @@ export function useAskStream({ kbId, token, onComplete }: UseAskStreamOptions) {
       const controller = new AbortController();
       controllerRef.current = controller;
       const requestId = ++requestIdRef.current;
-      lastRequestRef.current = request;
+      const persistedRequest = {
+        ...request,
+        requestId: request.requestId ?? createRequestId(),
+      };
+      const isRetry = request.requestId !== undefined;
+      lastRequestRef.current = persistedRequest;
 
       let latest: AskStreamState = {
         ...INITIAL_STATE,
         status: 'streaming',
         threadId: request.threadId,
+        requestId: persistedRequest.requestId,
+        content: isRetry ? stateRef.current.content : '',
+        citations: isRetry ? stateRef.current.citations : [],
       };
+      stateRef.current = latest;
       setState(latest);
 
       await postSse(
         `/kbs/${kbId}/qa/ask`,
-        { question: request.question, thread_id: request.threadId },
+        {
+          question: request.question,
+          thread_id: request.threadId,
+          request_id: persistedRequest.requestId,
+        },
         token,
         {
           onEvent: (event, data) => {
             if (requestId !== requestIdRef.current) return;
             latest = reduceAskStreamEvent(latest, event, data);
+            stateRef.current = latest;
             setState(latest);
           },
           onDone: () => {
             if (requestId !== requestIdRef.current) return;
             latest = { ...latest, status: 'completed' };
+            stateRef.current = latest;
             setState(latest);
             onCompleteRef.current?.({
               threadId: latest.threadId,
@@ -125,6 +154,7 @@ export function useAskStream({ kbId, token, onComplete }: UseAskStreamOptions) {
             const message = errorMessage(error);
             if (!message) return;
             latest = { ...latest, status: 'error', error: message };
+            stateRef.current = latest;
             setState(latest);
           },
         },
@@ -141,6 +171,7 @@ export function useAskStream({ kbId, token, onComplete }: UseAskStreamOptions) {
   const reset = useCallback(() => {
     requestIdRef.current += 1;
     controllerRef.current?.abort();
+    stateRef.current = INITIAL_STATE;
     setState(INITIAL_STATE);
   }, []);
 
@@ -151,4 +182,11 @@ export function useAskStream({ kbId, token, onComplete }: UseAskStreamOptions) {
     retry,
     reset,
   };
+}
+
+export function createRequestId(): string {
+  if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
+    return crypto.randomUUID();
+  }
+  return `qa-${Date.now()}-${Math.random().toString(16).slice(2)}`;
 }

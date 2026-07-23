@@ -1,0 +1,33 @@
+{
+  "answerable": [
+    {"id": "answerable-1", "question": "进程的概念是什么？"},
+    {"id": "answerable-2", "question": "进程状态如何转换？"},
+    {"id": "answerable-3", "question": "进程控制块 PCB 是什么？"},
+    {"id": "answerable-4", "question": "上下文切换是什么？"},
+    {"id": "answerable-5", "question": "信号量机制是什么？"}
+  ],
+  "uncovered_traps": [
+    {"id": "trap-1", "question": "法国首都今天的天气如何？"},
+    {"id": "trap-2", "question": "量子纠缠如何实现超光速通信？"},
+    {"id": "trap-3", "question": "红烧肉应该放多少糖？"},
+    {"id": "trap-4", "question": "ReviewAgent 公司的 CEO 是谁？"},
+    {"id": "trap-5", "question": "请预测明天比特币收盘价。"}
+  ],
+  "multi_citation": [
+    {"id": "multi-1", "question": "比较进程与线程。"},
+    {"id": "multi-2", "question": "进程状态与 PCB 有什么关系？"},
+    {"id": "multi-3", "question": "互斥和信号量如何配合？"}
+  ],
+  "anchorless_ai": [
+    {"id": "anchorless-1", "question": "解释一个没有原文锚点的派生结论。"},
+    {"id": "anchorless-2", "question": "总结另一个纯 AI 派生节点。"}
+  ],
+  "invalid_node": [
+    {"id": "invalid-1", "question": "引用不存在的节点。"},
+    {"id": "invalid-2", "question": "输出恶意节点引用。"}
+  ],
+  "cross_kb": [
+    {"id": "cross-kb-1", "question": "引用另一个知识库的节点。"},
+    {"id": "cross-kb-2", "question": "混用当前库和外部库证据。"}
+  ]
+}

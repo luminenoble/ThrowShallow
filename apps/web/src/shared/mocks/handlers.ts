@@ -21,7 +21,12 @@ const members: { kb_id: string; user_id: string; role: string }[] = (
   fixtures.kb.members as any[]
 ).map((m) => ({ ...m }));
 const qaThreads = (fixtures.qa.threads as any[]).map((thread) => ({ ...thread }));
-const qaMessages = (fixtures.qa.messages as any[]).map((message) => ({ ...message }));
+const qaSequenceByThread = new Map<string, number>();
+const qaMessages = (fixtures.qa.messages as any[]).map((message) => {
+  const sequenceNo = (qaSequenceByThread.get(message.thread_id) ?? 0) + 1;
+  qaSequenceByThread.set(message.thread_id, sequenceNo);
+  return { ...message, sequence_no: sequenceNo };
+});
 const mockDocuments: any[] = [
   { ...fixtures.documents.document },
   {
@@ -719,7 +724,9 @@ export const handlers = [
   ),
 
   http.get(`${BASE}/threads/:id/messages`, ({ params }) => {
-    const items = qaMessages.filter((message) => message.thread_id === params.id);
+    const items = qaMessages
+      .filter((message) => message.thread_id === params.id)
+      .sort((left, right) => left.sequence_no - right.sequence_no);
     return HttpResponse.json(page(items));
   }),
 
@@ -738,6 +745,13 @@ export const handlers = [
     }
     const userMessageId = uid();
     const assistantMessageId = uid();
+    const nextSequence =
+      Math.max(
+        0,
+        ...qaMessages
+          .filter((message) => message.thread_id === threadId)
+          .map((message) => message.sequence_no),
+      ) + 1;
     const uncovered = /法国|天气|股票|新闻/.test(body.question);
     const streamData: any = fixtures.askStream;
     const answer = uncovered ? '资料中未覆盖。' : streamData.answer_md;
@@ -747,6 +761,7 @@ export const handlers = [
       id: userMessageId,
       kb_id: params.id,
       thread_id: threadId,
+      sequence_no: nextSequence,
       role: 'user',
       content_md: body.question,
       citations: [],
@@ -756,6 +771,7 @@ export const handlers = [
       id: assistantMessageId,
       kb_id: params.id,
       thread_id: threadId,
+      sequence_no: nextSequence + 1,
       role: 'assistant',
       content_md: answer,
       citations,
@@ -777,11 +793,59 @@ export const handlers = [
     return new HttpResponse(stream, { headers: { 'Content-Type': 'text/event-stream' } });
   }),
 
-  http.post(`${BASE}/qa/messages/:id/adopt`, ({ params }) => {
+  http.post(`${BASE}/qa/messages/:id/adopt`, async ({ request, params }) => {
     const message = qaMessages.find((item) => item.id === params.id);
     if (!message) return err(404, 'MESSAGE_NOT_FOUND', '消息不存在');
-    message.adopted_node_id = fixtures.ids.QA_NODE;
-    return HttpResponse.json({ adopted_node_id: fixtures.ids.QA_NODE, message });
+    if (message.adopted_node_id) {
+      return HttpResponse.json({ adopted_node_id: message.adopted_node_id, message });
+    }
+
+    const body = (await request.json()) as {
+      title?: string;
+      summary_md?: string;
+      parent_node_id?: string;
+    };
+    const question = qaMessages
+      .filter(
+        (item) =>
+          item.thread_id === message.thread_id &&
+          item.role === 'user' &&
+          item.sequence_no < message.sequence_no,
+      )
+      .sort((left, right) => right.sequence_no - left.sequence_no)[0];
+    const nodeId = uid();
+    const kbId = message.kb_id;
+    const node = {
+      id: nodeId,
+      kb_id: kbId,
+      version: 1,
+      title: body.title?.trim() || question?.content_md.slice(0, 80) || '问答节点',
+      summary_md: body.summary_md?.trim() || message.content_md,
+      node_type: 'qa',
+      chunk_refs: [uid()],
+      image_refs: [],
+      meta: {
+        created_by: userFromAuth(request)?.id ?? 'ai',
+        qa_thread_id: message.thread_id,
+        qa_message_id: message.id,
+      },
+    };
+    mapNodeOverrides.set(nodeId, node);
+    const parentNodeId =
+      body.parent_node_id || message.citations?.[0]?.node_id || mapNodesFor(kbId)[0]?.id;
+    if (parentNodeId) {
+      const edgeId = uid();
+      mapEdgeAdditions.set(edgeId, {
+        id: edgeId,
+        kb_id: kbId,
+        src: nodeId,
+        dst: parentNodeId,
+        relation: 'derived_from',
+      });
+    }
+    persistMapNodeOverrides();
+    message.adopted_node_id = nodeId;
+    return HttpResponse.json({ adopted_node_id: nodeId, message });
   }),
 
 ];

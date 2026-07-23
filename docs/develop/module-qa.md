@@ -69,6 +69,17 @@ graph LR
 - 协同：线程默认库内可见，标注提问人；他人线程只读 + "在此基础上追问"（fork 到自己线程）；订阅 `qa.asked` 事件提示新问题
 - 异常态：SSE 中断可重试续答；"资料未覆盖"回答用特殊样式标注，附"上传相关资料"引导
 
+### 第四阶段协作与恢复约定
+
+- 知识库成员可以查看库内全部 QA 线程；只有创建者可以继续写入原线程。他人线程通过 `POST /qa/threads/{thread_id}/fork` 复制已完成消息快照，保存 `forked_from_thread_id` 后继续追问。
+- Viewer 可以查看、创建线程和提问，Editor/Owner 额外可以执行 adopt。
+- 每次提问由前端生成 UUID `request_id`。数据库对 `(kb_id, request_id, role)` 建立唯一约束，同一请求至多产生一条用户消息和一条 Assistant 消息。
+- SSE 重试采用“从已持久化结果恢复”语义：已完成 exchange 通过 `reset` 返回持久化回答；失败 exchange 复用原消息重新生成；partial content 在前端保留到用户重试。
+- `pending` 或 `failed` Assistant 消息不进入普通消息查询，避免异常留下永久空白回答。切换线程和页面卸载必须取消正在进行的请求。
+- `qa.asked` payload 固定包含 `thread_id`、`question_message_id`、`answer_message_id`、`actor_id`；`qa.adopted` 固定包含 `thread_id`、`message_id`、`adopted_node_id`、`actor_id`。前端按事件 ID 去重并抑制当前用户的重复提示。
+- `done.metrics` 记录总耗时、检索、图扩展、压缩、生成、首个 delta、召回 Chunk 数、引用数和剔除引用数。
+- 当前数据库 head 为 `0007_qa_legacy_provenance`；旧 `0002_qa_adopt_pipeline` revision 通过兼容分支合并，旧 `chunks.provenance` 数据迁移到拆分字段后删除遗留列。
+
 ### 基座职责（Compose/CI）
 
 `docker-compose.yml`（nginx:80 → web + api，pg，redis 服务定义但 profile 默认关闭=占位）；CI：ruff + pytest + 前端 lint/build + OpenAPI→contracts 生成。

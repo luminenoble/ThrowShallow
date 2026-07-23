@@ -59,7 +59,10 @@ export function ThreadList({
               title={thread.title}
             >
               <MessageOutlined />
-              <span>{thread.title}</span>
+              <span className="qa-thread-copy">
+                <span>{thread.title}</span>
+                <small>{thread.created_by_display_name ?? '知识库成员'}</small>
+              </span>
             </button>
           ))
         )}

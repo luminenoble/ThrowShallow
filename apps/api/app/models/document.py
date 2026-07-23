@@ -59,7 +59,6 @@ class Chunk(Base, TimestampMixin):
     embedding: Mapped[list[float] | None] = mapped_column(
         Vector(_EMBED_DIM).with_variant(JSON(), "sqlite"), nullable=True
     )
-
     # QA / AI 自主提问派生块的溯源与挂载（EXT 私有，不进核心 Chunk 契约）
     origin: Mapped[str | None] = mapped_column(String, nullable=True)  # None=资料 | qa | ext_auto
     idempotency_key: Mapped[str | None] = mapped_column(String, nullable=True, index=True)

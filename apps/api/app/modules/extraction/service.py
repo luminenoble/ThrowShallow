@@ -16,12 +16,14 @@ from sqlalchemy.ext.asyncio import async_sessionmaker
 
 from app.core.ai_gateway import AiGateway, UsageContext, get_ai_gateway
 from app.core.db import async_session_maker
+from app.core.protocols import QuestionIngestCommand, QuestionIngestResult
 from app.core.schemas import Chunk as ChunkSchema
 from app.core.schemas import SourceAnchor
 from app.models import Chunk, ChunkTreeNode
 
 from .optimize import LlmContextCompressor, RuleImageGate
 from .pipeline.util import estimate_tokens
+from .schemas import ChunkIngestIn, IngestProvenance
 
 # 定位阶段保留的子树数
 LOCATE_TOP_M = 3
@@ -237,9 +239,44 @@ class DbRetriever:
         return [to_chunk_schema(r) for _, r in scored[:k]]
 
 
+class QuestionIngestService:
+    """Expose EXT's question-ingest pipeline through the cross-module Protocol."""
+
+    def __init__(self, session_factory: async_sessionmaker = async_session_maker) -> None:
+        self._sf = session_factory
+
+    async def ingest_question(self, command: QuestionIngestCommand) -> QuestionIngestResult:
+        # Local import avoids a module cycle: qa_ingest reuses _cosine from this module.
+        from .qa_ingest import ingest_question
+
+        body = ChunkIngestIn(
+            idempotency_key=command.idempotency_key,
+            kb_id=command.kb_id,
+            text=command.text,
+            kind="qa",
+            provenance=IngestProvenance(
+                origin=command.origin,
+                thread_id=command.thread_id,
+                message_id=command.question_message_id,
+                answer_message_id=command.answer_message_id,
+                cited_chunk_ids=command.cited_chunk_ids,
+            ),
+        )
+        async with self._sf() as session:
+            chunk, created, _score = await ingest_question(session, body)
+            anchors = [SourceAnchor.model_validate(anchor) for anchor in (chunk.anchors or [])]
+            return QuestionIngestResult(
+                chunk_id=chunk.id,
+                created=created,
+                anchors=anchors,
+                section_id=chunk.section_id,
+            )
+
+
 _retriever = DbRetriever()
 _image_gate = RuleImageGate()
 _compressor = LlmContextCompressor()
+_question_ingestor = QuestionIngestService()
 
 
 def get_retriever() -> DbRetriever:
@@ -252,3 +289,7 @@ def get_image_gate() -> RuleImageGate:
 
 def get_compressor() -> LlmContextCompressor:
     return _compressor
+
+
+def get_question_ingestor() -> QuestionIngestService:
+    return _question_ingestor
