@@ -294,7 +294,14 @@ def page_counts_of(docs_dir: Path, limit: int | None) -> dict[str, int]:
 # --------------------------------------------------------------------------- #
 # 指标
 # --------------------------------------------------------------------------- #
-def _classify_status(rec: dict, gate) -> str:
+def _reclassify(rec: dict, gate) -> tuple[str, str]:
+    """用**当前**门控常量从缓存特征复算 (category, vlm_status)。
+
+    特征（area/text_overlap/std/dominant）与阈值无关、可安全缓存；决策
+    （category/vlm_status）依赖阈值。复用缓存跑评测时必须据当前常量复算决策，
+    否则改了 image_gate.py 阈值再跑（未 --refresh），headline 指标会沿用旧决策、
+    与 threshold_sweep（本就复算）口径打架。
+    """
     feat = gate.ImageFeatures(
         area_ratio=rec["area_ratio"],
         text_overlap=rec["text_overlap"],
@@ -302,7 +309,11 @@ def _classify_status(rec: dict, gate) -> str:
         dominant_ratio=rec["dominant_ratio"],
         page_no=rec["page_no"],
     )
-    return gate.classify(feat)[1]  # skipped | pending
+    return gate.classify(feat)  # (category, vlm_status)
+
+
+def _classify_status(rec: dict, gate) -> str:
+    return _reclassify(rec, gate)[1]  # skipped | pending
 
 
 def compute_metrics(records: list[dict], gate) -> dict:
@@ -535,6 +546,8 @@ def cmd_l2(args) -> None:
             "越界证据页": pl.oob,
             "图记录数": len(records),
         }
+    for r in records:  # 按当前门控常量复算决策，保证 headline 与 sweep 同口径（尤其复用旧缓存时）
+        r["category"], r["vlm_status"] = _reclassify(r, gate)
     metrics = compute_metrics(records, gate)
     sweep = threshold_sweep(records, gate)
     report = render_report(meta, metrics, sweep)
@@ -1220,7 +1233,10 @@ def main() -> None:
     p3.add_argument("--n-miss", type=int, default=30, help="抽样：门控全跳的视觉页数")
     p3.add_argument("--n-kept", type=int, default=30, help="抽样：门控保留的视觉页数")
     p3.add_argument("--votes", type=int, default=3, help="self-consistency 每条件投票次数")
-    p3.add_argument("--workers", type=int, default=5, help="并发（尊重限流）")
+    p3.add_argument(
+        "--workers", type=int, default=3,
+        help="并发（≤3：既尊重 429 限流，也降低 pymupdf 非线程安全渲染的暴露）",
+    )
     p3.add_argument("--zoom", type=float, default=2.0, help="页面渲染缩放")
     p3.set_defaults(func=cmd_l3)
 

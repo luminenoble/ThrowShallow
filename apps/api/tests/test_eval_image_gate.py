@@ -105,6 +105,24 @@ def test_hard_vs_benign_miss_stratification(ev):
     assert m["page_recall_visual"] == pytest.approx(1 / 3)
 
 
+def test_reclassify_follows_current_thresholds(ev):
+    """复用缓存跑评测时，决策须按**当前**门控常量复算，不能沿用缓存里的旧 vlm_status。"""
+    gate = ev.load_gate()
+    rec = {  # 默认阈值下三条跳过规则都不触发 → pending
+        "area_ratio": 0.2, "text_overlap": 0.0,
+        "std_norm": 0.10, "dominant_ratio": 0.80, "page_no": 1,
+        "vlm_status": "skipped",  # 故意放一个矛盾的旧缓存值
+    }
+    assert ev._reclassify(rec, gate) == ("unknown", "pending")  # 忽略缓存的 skipped
+    orig = gate.SOLID_STD_MAX
+    try:
+        gate.SOLID_STD_MAX = 0.15  # 收紧近纯色阈值：std_norm 0.10 ≤ 0.15 → 该跳
+        assert ev._reclassify(rec, gate)[1] == "skipped"
+        assert ev._classify_status(rec, gate) == "skipped"
+    finally:
+        gate.SOLID_STD_MAX = orig
+
+
 def test_pln_gold_canon_mapping(ev):
     """PubLayNet 类别 → (gold, 归一类名)；未知类返回 None。"""
     assert ev._pln_gold_canon("figure") == ("needs_vlm", "Picture")
