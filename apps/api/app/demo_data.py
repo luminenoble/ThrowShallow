@@ -76,11 +76,7 @@ def clone_qa() -> dict:
 
 
 async def seed_database(session: AsyncSession) -> None:
-    """幂等写入演示用户/库/成员 + 文档链（EXT）+ QA 图谱节点/线程/消息，供 seed_demo.py 与测试复用。
-
-    EXT 端点自 M1 起走 DB 查询，讲义 fixtures（文档/页/chunk/图片）需入库；QA 演示的图谱节点、
-    线程与消息一并入库；导图整体仍由 MAP stub 从 fixtures 读。
-    """
+    """幂等写入演示用户、知识库、资料、完整导图及 QA 数据。"""
     from app.core.security import hash_password
     from app.models import (
         Chunk,
@@ -139,7 +135,7 @@ async def seed_database(session: AsyncSession) -> None:
             # thumb_url 是 API 出参形态；DB 存 thumb_key（fixtures 无实际文件，端点兜底占位图）
             session.add(ImageAsset(**{k: v for k, v in image.items() if k != "thumb_url"}))
 
-    # MAP/QA：完整写入 fixture 图，保证 adopt 的父节点与 derived_from 外键均存在。
+    # MAP/QA：完整导图落库，保证 adopt 的父节点与 derived_from 外键均存在。
     for node in map_fixture["nodes"]:
         if await session.get(MapNode, node["id"]) is None:
             session.add(MapNode(**node))

@@ -1,4 +1,4 @@
-"""FastAPI 应用装配：路由挂载、错误处理、CORS、stub 状态重置。"""
+"""FastAPI 应用装配：路由挂载、错误处理与 CORS。"""
 
 from __future__ import annotations
 
@@ -13,7 +13,7 @@ from app.core.errors import install_error_handlers
 from app.modules.extraction.router import router as extraction_router
 from app.modules.extraction.service import get_question_ingestor
 from app.modules.mindmap.router import router as mindmap_router
-from app.modules.mindmap.service import get_map_writer, map_store
+from app.modules.mindmap.service import get_map_writer
 from app.modules.qa.router import router as qa_router
 from app.modules.qa.service import configure_qa_adoption
 from app.modules.workspace.router import router as workspace_router
@@ -24,7 +24,6 @@ API_PREFIX = "/api/v1"
 def _reset_stub_state() -> None:
     """重置仍使用进程内 fixtures 的模块状态。"""
     demo_data.reindex()
-    map_store.reset()
 
 
 def create_app() -> FastAPI:
