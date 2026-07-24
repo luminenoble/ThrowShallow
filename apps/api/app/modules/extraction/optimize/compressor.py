@@ -13,8 +13,10 @@ from app.core.schemas import Chunk, CompressedContext, SourceAnchor
 from ..pipeline.util import estimate_tokens, message_content
 
 COMPRESS_PROMPT = (
-    "对以下资料片段做上下文压缩：在不丢失与问题相关信息的前提下改写精简，"
-    "保留 [C编号] 片段标记，输出压缩后的正文（不要解释）。"
+    "对以下资料片段做上下文压缩：在不丢失与问题相关信息的前提下改写精简。"
+    "务必**逐字保留**原文中出现的所有方括号来源标记（形如 [C数字|id] 的片段标记，"
+    "以及正文内的 [node:...] 引用标记），不得改写、翻译、合并或删除——它们是回答溯源引用的锚点，"
+    "删掉会导致引用丢失。只输出压缩后的正文，不要解释。"
 )
 
 
@@ -52,23 +54,27 @@ class LlmContextCompressor:
                 raise ValueError("压缩输出为空")
         except Exception:
             text = self._truncate(chunks, token_budget)
+        # token_len 如实上报（不夹逼到预算）：LLM 若不听预算返回更长文本，下游据此才不会超算上下文。
         return CompressedContext(
-            text=text, anchor_map=anchor_map, token_len=min(estimate_tokens(text), token_budget)
+            text=text, anchor_map=anchor_map, token_len=estimate_tokens(text)
         )
 
     @staticmethod
     def _truncate(chunks: list[Chunk], token_budget: int) -> str:
-        """降级：按预算贪心拼接（summary 优先兜住更多块）。"""
+        """降级：按预算贪心拼接（summary 优先兜住更多块）。
+
+        cost 计入 ``[C编号|id]`` 前缀，避免只算正文导致拼接结果实际超预算、token_len 虚低。
+        """
         parts: list[str] = []
         used = 0
         for i, chunk in enumerate(chunks):
-            body = chunk.readable_md
-            cost = estimate_tokens(body)
+            piece = f"[C{i + 1}|{chunk.id}]\n{chunk.readable_md}"
+            cost = estimate_tokens(piece)
             if used + cost > token_budget:
-                body = chunk.summary
-                cost = estimate_tokens(body)
+                piece = f"[C{i + 1}|{chunk.id}]\n{chunk.summary}"
+                cost = estimate_tokens(piece)
                 if used + cost > token_budget:
                     break
-            parts.append(f"[C{i + 1}|{chunk.id}]\n{body}")
+            parts.append(piece)
             used += cost
         return "\n\n".join(parts)
