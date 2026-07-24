@@ -1193,6 +1193,124 @@ def render_l3_report(metrics: dict, samples: list) -> str:
     return "\n".join(L)
 
 
+# --------------------------------------------------------------------------- #
+# joint：近纯色两阈值联合扫描（复用 L2 缓存，零下载/零云调用）
+# --------------------------------------------------------------------------- #
+def _recall_hard_savings(records: list[dict], gate) -> tuple[float, float, float]:
+    """页级 (召回, 硬误跳, 节省)，与 threshold_sweep.eval_current 完全同口径。"""
+    pages: dict[tuple, list] = defaultdict(lambda: [False, False])  # [kept_any, skip_substantive]
+    skipped = 0
+    for r in records:
+        st = _classify_status(r, gate)
+        if st == "skipped":
+            skipped += 1
+        if r["page_label"] == "visual":
+            slot = pages[(r["doc_id"], r["page_no"])]
+            if st == "pending":
+                slot[0] = True
+            elif r["area_ratio"] >= gate.DECOR_AREA_RATIO:
+                slot[1] = True
+    n = len(pages)
+    recall = sum(1 for k, _ in pages.values() if k) / n if n else float("nan")
+    hard = sum(1 for k, s in pages.values() if not k and s) / n if n else float("nan")
+    savings = skipped / len(records) if records else float("nan")
+    return recall, hard, savings
+
+
+def joint_sweep(records: list[dict], gate) -> dict:
+    """SOLID_STD_MAX × SOLID_DOMINANT_MIN 二维联合扫描 + (area,std,dom) 帕累托前沿。
+
+    两条近纯色规则在 classify 里是 **OR**（``std≤SOLID_STD_MAX or dominant≥SOLID_DOMINANT_MIN``），
+    只放松一条另一条照样跳——1-D 单参数扫描（threshold_sweep）无法反映联合效果。本函数
+    同时 monkeypatch 多个常量，复用同一页级口径，找真正的召回/误跳/节省权衡面。
+    """
+    base = tuple(getattr(gate, a) for a in _THRESH_ATTRS)  # area, std, dom, text
+    std_grid = [0.02, 0.03, 0.04, 0.06]
+    dom_grid = [0.92, 0.94, 0.95, 0.96, 0.97, 0.98, 1.01]
+    area_grid = [0.02, 0.03, 0.04, 0.05]
+
+    def at(area, std, dom):
+        _set_thresholds(gate, (area, std, dom, base[3]))
+        recall, hard, savings = _recall_hard_savings(records, gate)
+        return {"area": area, "std": std, "dom": dom,
+                "recall": recall, "hard": hard, "savings": savings}
+
+    grid = [at(base[0], std, dom) for std in std_grid for dom in dom_grid]  # area 固定=基线
+    pts = [at(a, s, d) for a in area_grid for s in std_grid for d in dom_grid]
+
+    def dominated(p, q):  # q 支配 p：hard 不更差、savings 不更差，且至少一项更好
+        return (q["hard"] <= p["hard"] and q["savings"] >= p["savings"]
+                and (q["hard"] < p["hard"] or q["savings"] > p["savings"]))
+
+    pareto = sorted(
+        (p for p in pts if not any(dominated(p, q) for q in pts if q is not p)),
+        key=lambda p: p["hard"],
+    )
+    _set_thresholds(gate, base)  # 还原线上常量
+    return {"std_grid": std_grid, "dom_grid": dom_grid, "grid": grid, "pareto": pareto}
+
+
+def render_joint_report(baseline: dict, joint: dict) -> str:
+    L = ["# 图片门控联合阈值扫描（SOLID_STD_MAX × SOLID_DOMINANT_MIN）\n"]
+    L.append(
+        "> 自动生成，勿手改。复现："
+        "`uv run --with pyarrow python scripts/eval_image_gate.py joint`。"
+        "复用 L2 逐图特征缓存，零下载零云调用。\n"
+    )
+    L.append(
+        f"当前线上常量 baseline：area={baseline['area']} std={baseline['std']} "
+        f"dom={baseline['dom']} → 召回 {baseline['recall']:.3f} / "
+        f"硬误跳 {baseline['hard']:.3f} / 节省 {baseline['savings']:.3f}\n"
+    )
+    L.append("## 联合扫描（area 固定=基线；单元 = 硬误跳 / 节省）\n")
+    L.append("| std\\dom | " + " | ".join(str(d) for d in joint["dom_grid"]) + " |")
+    L.append("|---" * (len(joint["dom_grid"]) + 1) + "|")
+    by = {(g["std"], g["dom"]): g for g in joint["grid"]}
+    for std in joint["std_grid"]:
+        cells = [
+            f"{by[(std, dom)]['hard']:.3f}/{by[(std, dom)]['savings']:.3f}"
+            for dom in joint["dom_grid"]
+        ]
+        L.append(f"| {std} | " + " | ".join(cells) + " |")
+    L.append("")
+    L.append("## 帕累托前沿（area,std,dom；硬误跳升序，召回/节省越高越好）\n")
+    L.append("| area | std | dom | 召回 | 硬误跳 | 节省 |")
+    L.append("|---|---|---|---|---|---|")
+    for p in joint["pareto"]:
+        L.append(
+            f"| {p['area']} | {p['std']} | {p['dom']} | "
+            f"{p['recall']:.3f} | {p['hard']:.3f} | {p['savings']:.3f} |"
+        )
+    L.append("")
+    return "\n".join(L)
+
+
+def cmd_joint(args) -> None:
+    gate = load_gate()
+    cache = Path(args.cache)
+    if not cache.exists():
+        sys.exit(f"缺少缓存 {cache}；先跑 `l2` 生成逐图特征缓存")
+    records = [json.loads(x) for x in cache.read_text(encoding="utf-8").splitlines()]
+    recall, hard, savings = _recall_hard_savings(records, gate)  # 当前常量下 baseline
+    baseline = {
+        "area": gate.DECOR_AREA_RATIO, "std": gate.SOLID_STD_MAX, "dom": gate.SOLID_DOMINANT_MIN,
+        "recall": recall, "hard": hard, "savings": savings,
+    }
+    joint = joint_sweep(records, gate)
+    report = render_joint_report(baseline, joint)
+    if args.report:
+        Path(args.report).parent.mkdir(parents=True, exist_ok=True)
+        Path(args.report).write_text(report, encoding="utf-8")
+        print(f"报告 → {args.report}", file=sys.stderr)
+    if args.json:
+        Path(args.json).write_text(
+            json.dumps({"baseline": baseline, "joint": joint}, ensure_ascii=False, indent=2),
+            encoding="utf-8",
+        )
+        print(f"JSON → {args.json}", file=sys.stderr)
+    print(report)
+
+
 def main() -> None:
     ap = argparse.ArgumentParser(description="图片门控无人工标注离线评测")
     sub = ap.add_subparsers(dest="mode", required=True)
@@ -1239,6 +1357,12 @@ def main() -> None:
     )
     p3.add_argument("--zoom", type=float, default=2.0, help="页面渲染缩放")
     p3.set_defaults(func=cmd_l3)
+
+    pj = sub.add_parser("joint", help="近纯色两阈值联合扫描（复用 L2 缓存，零下载/零云调用）")
+    pj.add_argument("--cache", default="out/l2-cache.jsonl", help="L2 逐图特征缓存 JSONL")
+    pj.add_argument("--report", default="out/joint-report.md", help="markdown 报告")
+    pj.add_argument("--json", default="out/joint-metrics.json", help="机读指标")
+    pj.set_defaults(func=cmd_joint)
 
     args = ap.parse_args()
     args.func(args)
