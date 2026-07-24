@@ -19,8 +19,11 @@ from dataclasses import dataclass
 import pymupdf
 
 DECOR_AREA_RATIO = 0.03  # 面积 < 页面此比例 → 装饰
-SOLID_STD_MAX = 0.06  # 归一化灰度标准差 ≤ 此值 → 近纯色
-SOLID_DOMINANT_MIN = 0.92  # 单一灰度桶占比 ≥ 此值 → 接近空白（logo 底）
+# 近纯色两阈值经 L2 联合扫描收紧（原 0.06/0.92）：两条规则是 OR，单调一条救不动误跳，
+# 必须同收才能止住把白底稀疏表/低对比图误杀。std.02+dom.96 下硬误跳 0.087→0.014、
+# 召回 0.724→0.796、成本节省 0.586→0.530（详见 ext-image-gate-eval.md 联合扫描一节）。
+SOLID_STD_MAX = 0.02  # 归一化灰度标准差 ≤ 此值 → 近纯色
+SOLID_DOMINANT_MIN = 0.96  # 单一灰度桶占比 ≥ 此值 → 接近空白（logo 底）
 TEXT_OVERLAP_MIN = 0.7  # 图区被页面文字层覆盖 > 此值 → 文字截图/正文冗余
 THUMB_MAX_EDGE = 512
 _STATS_BUCKETS = 16

@@ -23,17 +23,22 @@ learned router 的工作指导。选型依据见 `docs/compress-opt-docs/essay-r
 |---|---|---|---|
 | `area_ratio` | 图面积 / 页面积 | 图 bbox 与页面几何 | `DECOR_AREA_RATIO = 0.03` |
 | `text_overlap` | 图区被页面文字层覆盖比 | 页面 `get_text("words")` 单词框与图 bbox 的交叠面积 / 图面积 | `TEXT_OVERLAP_MIN = 0.7` |
-| `std_norm` | 缩略图归一化灰度标准差 | 缩略图灰度直方图（步进采样 ≤4096 像素） | `SOLID_STD_MAX = 0.06` |
-| `dominant_ratio` | 单一灰度桶占比 | 同上，16 桶取最大桶占比 | `SOLID_DOMINANT_MIN = 0.92` |
+| `std_norm` | 缩略图归一化灰度标准差 | 缩略图灰度直方图（步进采样 ≤4096 像素） | `SOLID_STD_MAX = 0.02` |
+| `dominant_ratio` | 单一灰度桶占比 | 同上，16 桶取最大桶占比 | `SOLID_DOMINANT_MIN = 0.96` |
 
 判定顺序（命中即返回，`classify`）：
 
 ```
 area_ratio < 0.03                          → decorative / skipped   （太小）
-std_norm ≤ 0.06 或 dominant_ratio ≥ 0.92   → decorative / skipped   （纯色块/接近空白/logo 底）
+std_norm ≤ 0.02 或 dominant_ratio ≥ 0.96   → decorative / skipped   （纯色块/接近空白/logo 底）
 text_overlap > 0.7                         → text_only / skipped    （图落在正文文字上，冗余）
 否则                                        → unknown / pending      （交给消费期按需 VLM）
 ```
+
+> **近纯色两阈值经 L2 联合扫描收紧**（原 `0.06 / 0.92`）：两条规则在 `classify` 里是 **OR**，
+> 单调一条另一条照跳，故 1-D 单参数扫描救不动误跳；同收 `std≤0.02 且 dom≥0.96` 后
+> 硬误跳 0.087→**0.014**、页级召回 0.724→**0.796**、成本节省 0.586→0.530。
+> 复现见 `ext-image-gate-eval.md` 联合扫描一节（`eval_image_gate.py joint`）。
 
 ### 本次「补齐」相对早期基线的两处修正
 
@@ -65,7 +70,7 @@ text_overlap > 0.7                         → text_only / skipped    （图落�
 |---|---|---|
 | decorative 面积门槛 | `< 0.03` | `module-extraction.md` 自定 |
 | text_only 覆盖门槛 | `> 0.7` | 自定（论文口径为"图内 OCR 字符占比"，见局限） |
-| 近纯色标准差/主色 | `≤ 0.06` / `≥ 0.92` | 本次补齐时按经验设定 |
+| 近纯色标准差/主色 | `≤ 0.02` / `≥ 0.96` | L2 联合扫描定标（原经验值 `0.06/0.92` 偏激进，是误跳主因） |
 | 扫描页判定字符数 | `< 16`（`ocr.py`） | 经验值 |
 
 论文的核心结论恰恰**反对**纯规则做最终决策：SAFE-Cascade 中启发式路由 37.3% vs
@@ -97,7 +102,9 @@ learned router 69.1%，规则被明显碾压。因此摄取期规则的定位只
 
 ## 调参与扩展入口
 
-- 阈值常量集中在 `pipeline/images.py` 顶部（`DECOR_AREA_RATIO` 等），改这里即调门控松紧。
+- 阈值常量集中在 `pipeline/image_gate.py` 顶部（`DECOR_AREA_RATIO` 等），改这里即调门控松紧。
+- 联合调参用 `python scripts/eval_image_gate.py joint`（复用 L2 缓存、零下载零云调用），
+  输出 `SOLID_STD_MAX × SOLID_DOMINANT_MIN` 二维网格 + `(area,std,dom)` 帕累托前沿。
 - 加新信号：扩 `ImageFeatures` 字段 + `as_dict()`，在 `stage_images` 计算后传入 `classify`；
   新字段自动进 `GateDecision.features`（JSON 列，无需迁移）。
 - 单测锁定规则边界（`tests/test_ext_optimize.py::test_gate_rules`）与端到端行为

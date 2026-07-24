@@ -30,10 +30,10 @@ def _feat(area_ratio, text_overlap=0.0, std_norm=0.5, dominant_ratio=0.2):
 def test_gate_rules():
     # 面积过小 → 装饰
     assert classify(_feat(0.01)) == ("decorative", "skipped")
-    # 近纯色（标准差极低）→ 装饰（纯色块/logo 底）
+    # 近纯色（标准差极低）→ 装饰（纯色块/logo 底）；阈值 SOLID_STD_MAX=0.02
     assert classify(_feat(0.3, std_norm=0.01)) == ("decorative", "skipped")
-    # 接近空白（单一灰度占比极高）→ 装饰
-    assert classify(_feat(0.3, dominant_ratio=0.95)) == ("decorative", "skipped")
+    # 接近空白（单一灰度占比极高）→ 装饰；阈值 SOLID_DOMINANT_MIN=0.96，取 0.97 越过
+    assert classify(_feat(0.3, dominant_ratio=0.97)) == ("decorative", "skipped")
     # 图落在页面文字层上 → 文字截图/冗余
     assert classify(_feat(0.5, text_overlap=0.9)) == ("text_only", "skipped")
     # 复杂图形、无文字重叠 → 待定，交给按需 VLM
